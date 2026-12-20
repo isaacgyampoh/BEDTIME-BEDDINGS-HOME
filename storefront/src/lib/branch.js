@@ -34,16 +34,18 @@ const KEY = 'shop-branch'
 /**
  * Campaign slugs that a branch used to answer to.
  *
- * The Accra branch was renamed to Makati Hill Junction and its slug went with
- * it. Links printed, pasted and shared before that still say /accra, and they
- * have to keep landing on the same branch -- falling through to "whatever this
- * browser remembered" would put someone who browsed Ho yesterday into Ho on an
- * Accra link, which is the one thing a campaign link exists to prevent.
+ * The main branch has been /accra and then /makati, and is now /mccarthy --
+ * the spelling the shop's own footer and map have always used, and the one
+ * customers write in their delivery addresses. Every link printed, pasted or
+ * shared under an older slug has to keep landing on the same branch. Falling
+ * through to "whatever this browser remembered" would put someone who browsed
+ * Ho yesterday into Ho on a main-branch link, which is the one thing a
+ * campaign link exists to prevent.
  *
  * Only the client needs this. On the server resolve_branch() already falls back
  * to the default branch, which is this same one.
  */
-const LEGACY = { accra: 'makati' }
+const LEGACY = { accra: 'mccarthy', makati: 'mccarthy' }
 
 /** Slugs that are never a branch, so /checkout is not read as a campaign. */
 const RESERVED = new Set([

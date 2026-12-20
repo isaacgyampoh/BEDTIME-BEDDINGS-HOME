@@ -733,7 +733,7 @@ export default function App() {
                 the wordmark above gives up "Beddings & Home" on the narrowest
                 screens to make room. Measured on a Pixel: the nav has 448px
                 inside it, the full wordmark takes 254 and search and cart 80,
-                which leaves about nine characters -- and "Makati Hill Junc..."
+                which leaves about nine characters -- and "McCarthy Hills J..."
                 is not a branch name. The brand is still on every page, in the
                 tab title and in the footer; the branch is only here.
 
