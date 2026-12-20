@@ -36,6 +36,19 @@ t.ok('the release workflow refuses a bundle with absolute paths',
 // The service worker must not be registered from file://: registration throws
 // there, and a worker caching the bundle would keep serving the old assets
 // after an update installed.
+//
+// The registration moved out of index.html when the Content-Security-Policy
+// was enforced -- `script-src 'self'` blocks an inline script, and this one
+// going quiet would have left tills pinned to a stale bundle with nothing to
+// show for it. The guard has to survive the move.
 const html = readFileSync(join(root, 'index.html'), 'utf8')
+const swReg = readFileSync(join(root, 'public/sw-register.js'), 'utf8')
 t.ok('the service worker is skipped on file://',
-  /serviceWorker' in navigator && location\.protocol !== 'file:'/.test(html))
+  /serviceWorker' in navigator && location\.protocol !== 'file:'/.test(swReg))
+t.ok('and the shell still loads the registration', /<script src="\/sw-register\.js">/.test(html))
+
+// Enforced CSP: an inline script in the shell is dead on arrival. Only
+// <script src> and non-executable data blocks are allowed.
+const inlineScripts = [...html.matchAll(/<script([^>]*)>([\s\S]*?)<\/script>/g)]
+  .filter(m => m[2].trim() && !/type=["']application\/(ld\+json|json)["']/.test(m[1]))
+t.eq('the shell carries no inline script for CSP to block', inlineScripts.length, 0)
