@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, useMemo } from 'react'
 import { useStore } from '../hooks/useStore'
 import { getSupabase, STORAGE_URL } from '../lib/supabase'
 import { chooseUpload, uploadPath, verifyUploaded } from '../lib/productImage'
@@ -49,7 +49,7 @@ function resizeImage(file, maxW = 1400, quality = 0.82) {
 }
 
 export default function Products() {
-  const { products, refreshProducts, setLoading } = useStore()
+  const { products, refreshProducts, setLoading, branches, tillBranchId } = useStore()
   const [query, setQuery] = useState('')
   const [modal, setModal] = useState(false)
   const [form, setForm] = useState({ id: '', name: '', category: '', description: '', costPrice: '', price: '', wholesalePrice: '', wholesaleMinQty: '', quantity: '', groupTag: '', file: null, existingImage: '' })
@@ -64,10 +64,24 @@ export default function Products() {
 
   // Catalogue problems that distort the figures — missing cost prices above
   // all, since those record profit as the full selling price.
-  const issues = auditProducts(products)
+  // The catalogue of the branch being worked in. Switch to Ho and this is Ho's
+  // products -- none at first, which is the correct answer and not a fault.
+  // Everything on the screen is counted from it, so the health figures and the
+  // photo count describe the branch she is actually looking at.
+  const branchProducts = useMemo(() => {
+    const here = tillBranchId || (branches.find(b => b.is_default) || {}).id
+    if (!here) return products
+    return products.filter(p => p.branchId === here)
+  }, [products, branches, tillBranchId])
+
+  const workingIn = useMemo(
+    () => branches.find(b => b.id === (tillBranchId || (branches.find(x => x.is_default) || {}).id)) || null,
+    [branches, tillBranchId])
+
+  const issues = auditProducts(branchProducts)
   const activeIssue = issues.find(i => i.id === issueFilter) || null
 
-  const filtered = products
+  const filtered = branchProducts
     .filter(p => (p.name || '').toLowerCase().includes(query.toLowerCase()))
     .filter(p => !photoFilter || needsPhoto(p))
     .filter(p => !activeIssue || activeIssue.test(p))
@@ -122,6 +136,23 @@ export default function Products() {
       } catch (e) { console.error('Image upload failed:', e); toast.error('Image upload failed: ' + (e?.message || '')); setLoading(false); return }
     }
     const data = { name: form.name.trim(), category: form.category.trim(), description: form.description.trim() || null, cost_price: num(form.costPrice), price: num(form.price), wholesale_price: num(form.wholesalePrice), wholesale_min_qty: num(form.wholesaleMinQty), quantity: num(form.quantity), group_tag: form.groupTag.trim().toLowerCase(), image: imageUrl }
+
+    // A product belongs to the branch being worked in: switch to Ho, add a
+    // product, and it is a Ho product, in Ho's shop and Ho's till, with Ho's
+    // own stock figure. The column is NOT NULL on purpose -- a product that
+    // named no branch would be invisible everywhere -- so a new one says which
+    // branch it is for before it is saved, and an existing one is never
+    // silently moved to whichever branch happens to be selected while editing.
+    if (!form.id) {
+      const owner = tillBranchId || (branches.find(b => b.is_default) || {}).id
+      if (!owner) {
+        setLoading(false)
+        toast.error('Choose a branch first — a product has to belong to one.')
+        return
+      }
+      data.branch_id = owner
+    }
+
     const { error } = form.id
       ? await sb.from('products').update(data).eq('id', form.id)
       : await sb.from('products').insert(data)
@@ -135,7 +166,7 @@ export default function Products() {
 
   return (
     <div >
-      <div className="flex justify-between items-start flex-wrap gap-4 mb-6"><h1 className="text-[22px] md:text-[26px] font-bold">Products</h1><div className="flex gap-2">{products.some(needsPhoto) && <button onClick={() => setPhotoFilter(v => !v)} className={`h-12 px-4 rounded-xl text-xs font-semibold border transition ${photoFilter ? 'bg-amber-500 border-amber-500 text-white' : 'border-amber-400 bg-amber-50 text-amber-700'}`}>{photoFilter ? 'Showing: needs photo' : `${products.filter(needsPhoto).length} need new photos`}</button>}<button onClick={openNew} className="h-12 px-5 bg-gray-700 text-white rounded-xl text-sm font-semibold">Add</button></div></div>
+      <div className="flex justify-between items-start flex-wrap gap-4 mb-6"><div><h1 className="text-[22px] md:text-[26px] font-bold">Products</h1>{workingIn && branches.length > 1 && <p className="text-xs text-gray-400 mt-1">{workingIn.display_name || workingIn.name} · {branchProducts.length} product{branchProducts.length === 1 ? '' : 's'}</p>}</div><div className="flex gap-2">{branchProducts.some(needsPhoto) && <button onClick={() => setPhotoFilter(v => !v)} className={`h-12 px-4 rounded-xl text-xs font-semibold border transition ${photoFilter ? 'bg-amber-500 border-amber-500 text-white' : 'border-amber-400 bg-amber-50 text-amber-700'}`}>{photoFilter ? 'Showing: needs photo' : `${branchProducts.filter(needsPhoto).length} need new photos`}</button>}<button onClick={openNew} className="h-12 px-5 bg-gray-700 text-white rounded-xl text-sm font-semibold">Add</button></div></div>
       {issues.length > 0 && (
         <div className="bg-white rounded-2xl border border-gray-200/70 p-5 mb-4">
           <div className="flex items-baseline justify-between gap-3 flex-wrap mb-1">
@@ -174,7 +205,20 @@ export default function Products() {
       <div className="bg-white rounded-2xl p-6 shadow-md">
         <input className="w-full h-13 px-4 bg-gray-50 border-2 border-gray-200 rounded-xl text-base mb-5" placeholder="Search..." value={query} onChange={e => setQuery(e.target.value)} />
         <div className="overflow-x-auto"><table className="w-full min-w-[600px]"><thead><tr><th className="p-3 bg-gray-50 text-left text-[11px] font-bold text-gray-500 uppercase">Product</th><th className="p-3 bg-gray-50 text-left text-[11px] font-bold text-gray-500 uppercase">Price</th><th className="p-3 bg-gray-50 text-left text-[11px] font-bold text-gray-500 uppercase">Margin</th><th className="p-3 bg-gray-50 text-left text-[11px] font-bold text-gray-500 uppercase">Stock</th><th className="p-3 bg-gray-50 text-[11px] font-bold text-gray-500 uppercase">Actions</th></tr></thead>
-          <tbody>{filtered.map(p => (
+          <tbody>{filtered.length === 0 && (
+            <tr><td colSpan={5} className="p-10 text-center">
+              <p className="text-sm font-semibold text-gray-700">
+                {branchProducts.length === 0 && workingIn
+                  ? `No products at ${workingIn.display_name || workingIn.name} yet`
+                  : 'Nothing matches that'}
+              </p>
+              <p className="text-xs text-gray-400 mt-1.5">
+                {branchProducts.length === 0 && workingIn
+                  ? 'Use Add to put the first one in. It will appear in this branch\u2019s shop and till, with its own stock.'
+                  : 'Try a different search, or clear the filters above.'}
+              </p>
+            </td></tr>
+          )}{filtered.map(p => (
             <tr key={p.id} className="border-b border-gray-50"><td className="p-3"><div className="flex items-center gap-3"><div className={`w-11 h-11 bg-gray-100 rounded-xl flex-shrink-0 overflow-hidden flex items-center justify-center text-xl ${needsPhoto(p) ? 'ring-2 ring-amber-400' : ''}`} title={needsPhoto(p) ? 'Needs a new photo' : ''}>{p.image ? <img src={thumb(p.image, 88)} alt="" onError={e => { if (!e.target.dataset.fb) { e.target.dataset.fb = 1; e.target.src = p.image } }} className="w-full h-full object-cover" /> : ''}</div><div><b className="text-sm">{p.name}</b><br /><small className="text-gray-400">{p.category || '-'}</small></div></div></td><td className="p-3 font-bold text-sm">{money(p.price)}</td><td className="p-3 text-xs">{p.costPrice > 0 ? <span className={`font-bold ${((p.price - p.costPrice) / p.price * 100) >= 30 ? 'text-emerald-600' : ((p.price - p.costPrice) / p.price * 100) >= 15 ? 'text-amber-600' : 'text-red-500'}`}>{((p.price - p.costPrice) / p.price * 100).toFixed(0)}%</span> : <span className="text-stone-300">—</span>}</td><td className={`p-3 font-bold text-sm ${p.quantity === 0 ? 'text-red-500' : p.quantity <= 5 ? 'text-amber-500' : ''}`}>{p.quantity}</td><td className="p-3"><div className="flex gap-2 justify-center"><button onClick={() => setPromoting(p)} disabled={p.quantity === 0} title={p.quantity === 0 ? 'Out of stock' : 'Promote on TikTok or WhatsApp'} className="h-9 px-3 bg-[#0e7c86] text-white rounded-lg text-xs font-medium hover:bg-[#0b626a] disabled:opacity-30 transition">Promote</button><button onClick={() => openEdit(p)} className="h-9 px-3 border border-stone-300 rounded-lg text-xs font-medium text-stone-600 hover:bg-stone-100 transition">Edit</button><button onClick={() => del(p)} className="h-9 px-3 bg-[#c0492f] text-white rounded-lg text-xs font-medium hover:bg-[#a83d27] transition">Delete</button></div></td></tr>
           ))}</tbody></table></div>
       </div>

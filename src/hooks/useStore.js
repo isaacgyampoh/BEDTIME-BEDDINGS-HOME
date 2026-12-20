@@ -5,7 +5,7 @@ import { orderCounts, unbookedPaid, tableCount } from '../lib/counts'
 import { num } from '../lib/utils'
 import { sanitizeCart } from '../lib/cartSafety'
 
-const mapProduct = p => ({ id: p.id, name: p.name, category: p.category || '', costPrice: num(p.cost_price), price: num(p.price), wholesalePrice: num(p.wholesale_price), wholesaleMinQty: num(p.wholesale_min_qty) || 0, quantity: num(p.quantity), image: p.image || '', groupTag: (p.group_tag || '').trim().toLowerCase(), description: p.description || '' })
+const mapProduct = p => ({ id: p.id, name: p.name, branchId: p.branch_id || '', category: p.category || '', costPrice: num(p.cost_price), price: num(p.price), wholesalePrice: num(p.wholesale_price), wholesaleMinQty: num(p.wholesale_min_qty) || 0, quantity: num(p.quantity), image: p.image || '', groupTag: (p.group_tag || '').trim().toLowerCase(), description: p.description || '' })
 
 // Recalculate pricing across the whole cart.
 // NOTE: automatic wholesale grouping is currently DISABLED — every line stays
@@ -344,7 +344,7 @@ export const useStore = create((set, get) => ({
     try {
       // PHASE 1: Only what POS needs immediately
       const [prodData, staffData, bunData, promoData, branchRes, scopeRes] = await Promise.all([
-        q(sb, 'products', { select: 'id,name,category,cost_price,price,wholesale_price,wholesale_min_qty,quantity,image,group_tag,description', order: 'name', asc: true }),
+        q(sb, 'products', { select: 'id,name,branch_id,category,cost_price,price,wholesale_price,wholesale_min_qty,quantity,image,group_tag,description', order: 'name', asc: true }),
         q(sb, 'staff_safe', { select: 'id,name,role,active' }),
         q(sb, 'bundles', { select: 'id,name,products,bundle_price,active' }),
         qAll(sb, 'promos', { select: 'id,name,start_date,end_date,starts_at,ends_at,items,active', order: 'created_at' }),

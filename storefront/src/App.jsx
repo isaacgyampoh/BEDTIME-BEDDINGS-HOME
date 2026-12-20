@@ -213,6 +213,16 @@ export default function App() {
 
   const branch = branches.find(b => b.slug === branchSlug) || null
 
+  // Nothing to sell here YET -- known only once the load has finished, or the
+  // first paint of a perfectly stocked branch would read as an empty one.
+  //
+  // This HAS to sit below `branch`, not up with the useState calls: a const
+  // reading `branch` before its declaration is a temporal dead zone, and in a
+  // production bundle that is "Cannot access 'Oe' before initialization" and a
+  // white page for every customer, on every branch. It was exactly that for
+  // one deploy.
+  const branchEmpty = !loading && !!branch?.id && products.length === 0
+
   /**
    * Change where the customer is shopping from.
    *
@@ -332,16 +342,38 @@ export default function App() {
   useEffect(() => { try { localStorage.setItem('etr_cart', JSON.stringify(cart)) } catch {} }, [cart])
   useEffect(() => { window.scrollTo(0, 0) }, [page])
 
+  // The catalogue is the SELECTED BRANCH'S catalogue, and nothing else.
+  //
+  // A product belongs to one branch and carries that branch's stock, so there
+  // is nothing to fall back to and nothing that may be substituted: a branch
+  // with no products of its own has an empty shop, and says so. Ho starts that
+  // way deliberately, until its products are added by hand.
+  //
+  // Re-run whenever the branch changes, because everything downstream -- the
+  // homepage, the shop grid, the categories, search, the promo sections and
+  // "you may also like" -- is derived from this one array.
   useEffect(() => {
-    supabase.from('products').select('id,name,category,description,price,wholesale_price,wholesale_min_qty,quantity,image,created_at').order('created_at', { ascending: false }).then(({ data }) => {
-      // In stock AND priced. A product whose price has never been set would
-      // otherwise sit on the shop front at GHS 0.00 and be genuinely
-      // orderable -- "4m Single Curtains Rod (black)" did, with twelve in
-      // stock. The database refuses such an order outright; this keeps the
-      // customer from ever being shown it and told no at the last step.
-      setProducts((data || []).filter(p => p.quantity > 0 && Number(p.price) > 0))
-      setLoading(false)
-    })
+    if (!branch?.id) return
+    let gone = false
+    setLoading(true)
+    supabase.from('products')
+      .select('id,name,category,description,price,wholesale_price,wholesale_min_qty,quantity,image,created_at,branch_id')
+      .eq('branch_id', branch.id)
+      .order('created_at', { ascending: false })
+      .then(({ data }) => {
+        if (gone) return
+        // In stock AND priced. A product whose price has never been set would
+        // otherwise sit on the shop front at GHS 0.00 and be genuinely
+        // orderable -- "4m Single Curtains Rod (black)" did, with twelve in
+        // stock. The database refuses such an order outright; this keeps the
+        // customer from ever being shown it and told no at the last step.
+        setProducts((data || []).filter(p => p.quantity > 0 && Number(p.price) > 0))
+        setLoading(false)
+      })
+    return () => { gone = true }
+  }, [branch?.id])
+
+  useEffect(() => {
     supabase.from('bundles').select('id,name,bundle_price,products,active').eq('active', true).then(({ data }) => {
       if (data?.length) setBundles(data.map(b => ({ ...b, products: typeof b.products === 'string' ? JSON.parse(b.products) : b.products || [] })))
     })
@@ -387,7 +419,15 @@ export default function App() {
       setCart(prev => {
         if (!prev.length) return prev
         let changed = false
-        const next = prev.map(l => {
+        // A line this branch does not sell leaves the cart. Carrying a
+        // main-branch product into Ho would be a basket the server refuses at
+        // the last step, which is the worst place to find out -- and quietly
+        // repricing it to Ho's prices would be worse still, since Ho does not
+        // sell it at any price.
+        const dropped = prev.filter(l => !products.some(x => x.id === l.id))
+        const kept = prev.filter(l => products.some(x => x.id === l.id))
+        if (dropped.length) changed = true
+        const next = kept.map(l => {
           const prod = products.find(x => x.id === l.id)
           if (!prod) return l
           const want = map[l.id] ? Number(map[l.id].price) : Number(prod.price)
@@ -400,6 +440,17 @@ export default function App() {
     })()
     return () => { gone = true }
   }, [branch?.id, products])
+
+  // A product page open across a branch switch must not stay open. The URL
+  // alone cannot be allowed to present a product this branch does not sell as
+  // something buyable -- the server refuses such an order anyway, and being
+  // shown an Add to cart button that cannot work is the worse version of no.
+  useEffect(() => {
+    if (!sel || loading) return
+    if (products.some(x => x.id === sel.id)) return
+    setSel(null)
+    if (page === 'product') { setPage('home'); window.location.hash = '/' }
+  }, [products, sel, page, loading])
 
   useEffect(() => {
     const handle = () => { const h = window.location.hash.slice(1); if (h.startsWith('/product/')) { const p = products.find(x => x.id === h.replace('/product/','')); if (p) { setSel(p); setPage('product') } } else if (h === '/shop/offers') { setCat(OFFERS); setPage('shop') } else if (h === '/shop') setPage('shop'); else if (h === '/cart') setPage('cart'); else if (h === '/track') setPage('track'); else if (h === '/checkout') setPage('checkout'); else if (h === '/success') { /* stay on success */ } else setPage('home') }
@@ -820,8 +871,43 @@ export default function App() {
       )}
 
       <main className="flex-1 w-full">
+
+      {/* ═══ A BRANCH WITH NOTHING TO SELL YET ═══════════════════════════════
+          A branch owns its products, so a new one legitimately has none, and
+          the honest answer is an empty shop -- not the main branch's catalogue
+          wearing this branch's name. Ho opens this way on purpose and stays
+          this way until its products are added.
+
+          It replaces the home and shop pages only. Tracking an existing order
+          still works, because an order already placed has nothing to do with
+          what this branch currently stocks. */}
+      {branchEmpty && (page === 'home' || page === 'shop' || page === 'product') && (
+        <div className="max-w-xl mx-auto px-4 sm:px-6 py-20 sm:py-28 text-center">
+          <div className="w-14 h-14 rounded-2xl bg-zinc-100 flex items-center justify-center mx-auto mb-6">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+              strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" className="text-zinc-400">
+              <path d="M3 7h18l-1.5 13H4.5L3 7Z" /><path d="M8 7V5a4 4 0 0 1 8 0v2" />
+            </svg>
+          </div>
+          <h1 className="text-xl sm:text-2xl font-bold tracking-tight mb-2.5"
+            style={{ fontFamily: 'var(--font-display)' }}>
+            We&rsquo;re getting {branch?.display_name || branch?.name || 'this branch'} ready
+          </h1>
+          <p className="text-sm text-zinc-500 leading-relaxed mb-7 max-w-sm mx-auto">
+            Our {branch?.display_name || branch?.name} collection is being prepared.
+            Please check back soon.
+          </p>
+          {openBranches.length > 1 && (
+            <button onClick={() => setBranchPicker(true)}
+              className="h-11 px-6 rounded-xl bg-zinc-900 text-white text-sm font-semibold hover:bg-zinc-800 transition">
+              Switch branch
+            </button>
+          )}
+        </div>
+      )}
+
       {/* ═══ HOME ═══ */}
-      {page === 'home' && <>
+      {page === 'home' && !branchEmpty && <>
         {/* ── The promotion, before anything else ──────────────────────────
             Whatever the shop set up in Promos is what appears here: its name
             becomes the heading, its end date drives the countdown, and only the
@@ -1007,7 +1093,7 @@ export default function App() {
       </>}
 
       {/* ═══ SHOP ═══ */}
-      {page === 'shop' && <div className="max-w-7xl mx-auto px-4 sm:px-6 py-5">
+      {page === 'shop' && !branchEmpty && <div className="max-w-7xl mx-auto px-4 sm:px-6 py-5">
         <div className="flex items-center justify-between mb-4"><h1 className="text-base font-bold" style={{ fontFamily: 'var(--font-display)' }}>{cat === 'all' ? 'All Products' : cat === OFFERS ? promoHeading : cat}</h1><span className="text-xs text-gray-300">{filtered.length} items</span></div>
         <div className="flex gap-2 overflow-x-auto scrollbar-hide mb-5">
           {promoProducts.length > 0 && (
@@ -1325,7 +1411,7 @@ export default function App() {
       </main>
 
       {/* ═══ VISIT US (home only) ═══ */}
-      {page === 'home' && <section className="border-t border-zinc-100 bg-zinc-50">
+      {page === 'home' && !branchEmpty && <section className="border-t border-zinc-100 bg-zinc-50">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 py-12 grid md:grid-cols-2 gap-8 items-center">
           <div>
             <h2 className="text-lg sm:text-xl font-bold tracking-tight mb-2">Visit our shop</h2>
