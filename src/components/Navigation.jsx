@@ -64,6 +64,7 @@ const NAV_GROUPS = [
   { section: 'System', items: [
     { id: 'onlineshop', label: 'Online Shop', admin: true },
     { id: 'staff', label: 'Staff & Roles', admin: true },
+    { id: 'branches', label: 'Branches', admin: true },
   ]},
 ]
 

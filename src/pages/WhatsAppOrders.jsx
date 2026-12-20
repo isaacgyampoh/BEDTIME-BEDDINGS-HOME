@@ -241,7 +241,12 @@ export default function WhatsAppOrders({ onPrintReceipt }) {
     // meant a broken image and a lost delivery-confirmation link.
     const qr = await qrDataUri(deliverUrl)
 
-    const html = deliveryLabelHTML(o, { qr, deliverUrl, shop: SHOP })
+    // The origin, only when it is not the default branch -- a packer sorting
+    // a tray of Accra labels does not need "ACCRA" on every one, but a Ho
+    // parcel going out of the same room does need to be spottable.
+    const ob = branches.find(x => x.id === o.branchId)
+    const withOrigin = { ...o, branchCode: ob && !ob.is_default ? ob.code : '' }
+    const html = deliveryLabelHTML(withOrigin, { qr, deliverUrl, shop: SHOP })
     const ok = await printDocument(html, { title: `Label ${o.trackingNo || o.orderNo}` })
     if (!ok) toast.error(lastPrintError() || 'Could not reach the printer. Check it is on and has paper.', { duration: 8000 })
     else if (!qr) toast('Label printed — QR unavailable offline, the link is printed instead')

@@ -203,7 +203,7 @@ export function deliveryLabelHTML(order, { qr = '', deliverUrl = '', paper = get
   </div>
 
   <div class="rule"></div>
-  <div class="c foot">HANDLE WITH CARE &middot; ${esc(order.orderNo || '')}${date ? ' &middot; ' + esc(date) : ''}</div>
+  <div class="c foot">HANDLE WITH CARE &middot; ${esc(order.orderNo || '')}${date ? ' &middot; ' + esc(date) : ''}${order.branchCode ? ' &middot; ' + esc(order.branchCode) : ''}</div>
   <div class="feed"></div>
 </body></html>`
 }

@@ -24,6 +24,7 @@ const WhatsAppOrders = lazy(() => import('./pages/WhatsAppOrders'))
 const Receipts = lazy(() => import('./pages/Receipts'))
 const Products = lazy(() => import('./pages/Products'))
 const StaffPage = lazy(() => import('./pages/StaffPage'))
+const BranchesPage = lazy(() => import('./pages/BranchesPage'))
 const OnlineShop = lazy(() => import('./pages/OnlineShop'))
 const ExpensesPage = lazy(() => import('./pages/ExpensesPage'))
 const CustomersPage = lazy(() => import('./pages/CustomersPage'))
@@ -56,7 +57,7 @@ const CustomerDisplay = lazy(() => import('./pages/CustomerDisplay'))
 // still expire and refresh, the row policies still decide what a session may
 // read and write, explicit logout still ends the session, and an administrator
 // can still revoke one.
-const ADMIN_PAGES = ['products', 'staff', 'promos', 'invoices', 'stocktakes', 'stockadjustments', 'restock', 'social', 'promotions', 'onlineshop']
+const ADMIN_PAGES = ['products', 'staff', 'promos', 'invoices', 'stocktakes', 'stockadjustments', 'restock', 'social', 'promotions', 'onlineshop', 'branches']
 
 export default function App() {
   const { user, page, setPage, loading, loadAll, isAdmin, darkMode } = useStore()
@@ -353,6 +354,7 @@ export default function App() {
     receipts: <Receipts onPrintReceipt={(s) => setReceipt({ receiptNo: s.receiptNo, date: s.date, customer: s.customer, cashier: s.cashier, payment: s.payment, type: s.type, items: s.items, total: s.total, discount: s.discount })} />,
     products: <Products />,
     staff: <StaffPage />,
+    branches: <BranchesPage />,
     onlineshop: <OnlineShop />,
     expenses: <ExpensesPage />,
     customers: <CustomersPage />,
