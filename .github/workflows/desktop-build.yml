@@ -35,7 +35,19 @@ jobs:
         run: npx eslint src
 
       - name: Tests
-        run: npm test
+        shell: bash
+        # The tail of a failure is echoed as an ::error:: annotation because
+        # job logs need admin rights to download, and a release that fails at
+        # "exit code 1" with nothing readable costs another whole cycle to
+        # diagnose. The Windows runner is the only one this suite ever meets
+        # -- CI runs on Linux -- so platform-only failures surface here or
+        # nowhere.
+        run: |
+          set -o pipefail
+          if ! npm test 2>&1 | tee test-output.txt; then
+            echo "::error::$(grep -iE '✗|failed|Error' test-output.txt | tail -12 | tr '\n' ' § ')"
+            exit 1
+          fi
 
       - name: Build web app
         # build:desktop, not build: the packaged app loads index.html from disk

@@ -59,7 +59,7 @@ const CustomerDisplay = lazy(() => import('./pages/CustomerDisplay'))
 const ADMIN_PAGES = ['products', 'staff', 'promos', 'invoices', 'stocktakes', 'stockadjustments', 'restock', 'social', 'promotions', 'onlineshop']
 
 export default function App() {
-  const { user, page, setPage, loading, loadAll, logout, isAdmin, darkMode } = useStore()
+  const { user, page, setPage, loading, loadAll, isAdmin, darkMode } = useStore()
   const [cartOpen, setCartOpen] = useState(false)
   const [receipt, setReceipt] = useState(null)
   const [salePopup, setSalePopup] = useState(null)
