@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo, useRef, useCallback } from 'react'
+import { pickBranch, readStoredBranch, storeBranch, branchLabel } from './lib/branch'
 import { supabase, rpcOrNull } from './lib/supabase'
 import { priceCart } from './lib/pricing'
 import { buildPromoMap, discountPct, promoHeading as headingFor, promoEndsAt as endsAtFor, promoFirst, orderPromoFirst, promoSavings, promoIds } from './lib/promo'
@@ -133,6 +134,33 @@ export default function App() {
   const [custAddress, setCustAddress] = useState(remembered.address || '')
   const [custNotes, setCustNotes] = useState('')
   const fulfillment = 'delivery' // no pickup location yet; see the checkout form
+
+  // Which branch this visit is shopping from. A campaign link (/ho) decides
+  // it, memory carries it through the visit, and the server has the final
+  // say -- what is sent at checkout is a REQUEST, resolved by
+  // resolve_branch() against the branches that actually exist and are
+  // active. Nothing here affects a price.
+  const [branches, setBranches] = useState([])
+  const [branchSlug, setBranchSlug] = useState(null)
+  useEffect(() => {
+    let gone = false
+    ;(async () => {
+      // `supabase` is the instance here; the POS is the one with getSupabase().
+      if (!supabase) return
+      const { data } = await supabase.from('branches')
+        .select('id,code,name,display_name,slug,active,is_default')
+        .eq('active', true).order('sort_order')
+      if (gone || !Array.isArray(data) || !data.length) return
+      setBranches(data)
+      const def = data.find(b => b.is_default)
+      const chosen = pickBranch(window.location, data.map(b => b.slug),
+                                def?.slug || data[0].slug, readStoredBranch())
+      setBranchSlug(chosen)
+      storeBranch(chosen)
+    })()
+    return () => { gone = true }
+  }, [])
+  const branch = branches.find(b => b.slug === branchSlug) || null
   const [submitting, setSubmitting] = useState(false)
   const [orderResult, setOrderResult] = useState(null)
   const [retrying, setRetrying] = useState(false)
@@ -448,7 +476,12 @@ export default function App() {
     // customer's payment could land on the other customer's order.
     const payload = { order_no: orderNo, customer_name: name, customer_phone: normalisePhone(phone),
       items: JSON.stringify(items), subtotal: ct, total: ct,
-      address: addr || null, notes: orderNotes }
+      address: addr || null, notes: orderNotes,
+      // Asked for, not asserted: the server resolves it and ignores anything
+      // that is not a real, active branch. Deliberately NOT derived from the
+      // delivery address -- a Kumasi address on a Ho campaign order is still
+      // a Ho order.
+      branch: branchSlug || null }
     let inserted = null
     const created = await rpcOrNull('public_order_create', { p: payload })
     if (created && created.success) {
@@ -535,6 +568,18 @@ export default function App() {
       {toast && <div className="fixed top-16 left-1/2 -translate-x-1/2 bg-gray-900 text-white px-5 py-2 rounded-full text-sm font-medium z-[100] shadow-lg" style={{ animation: 'fadeIn 0.2s ease' }}>{toast}</div>}
 
       {/* NAV */}
+      {/* One line above the nav when, and only when, the customer arrived
+          through a campaign. The default branch says nothing at all: telling
+          an Accra customer they are "shopping from Accra" would make one shop
+          look like two. It is a quiet strip, not a second brand. */}
+      {branchLabel(branch, branch?.is_default) && (
+        <div className="bg-zinc-900 text-white text-[11px] tracking-wide">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 py-1.5 flex items-center gap-2">
+            <span className="inline-block w-1.5 h-1.5 rounded-full bg-white/70 flex-shrink-0" aria-hidden="true" />
+            <span>{branchLabel(branch, branch?.is_default)}</span>
+          </div>
+        </div>
+      )}
       <nav className="sticky top-0 z-50 bg-white border-b border-zinc-200">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between">
           <button onClick={() => go('home', '/')} className="font-bold text-[15px] tracking-[0.12em] text-zinc-900 shrink-0 uppercase" style={{ fontFamily: 'var(--font-body)' }}>Bedtime<span className="text-zinc-400"> Beddings & Home</span></button>
