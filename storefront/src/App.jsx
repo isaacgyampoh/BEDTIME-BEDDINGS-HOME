@@ -720,29 +720,34 @@ export default function App() {
 
       <nav className="sticky top-0 z-50 bg-white border-b border-zinc-200">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between">
-          <button onClick={() => go('home', '/')} className="font-bold text-[15px] tracking-[0.12em] text-zinc-900 shrink-0 uppercase" style={{ fontFamily: 'var(--font-body)' }}>Bedtime<span className="text-zinc-400"> Beddings & Home</span></button>
+          <button onClick={() => go('home', '/')} className="font-bold text-[15px] tracking-[0.12em] text-zinc-900 shrink-0 uppercase" style={{ fontFamily: 'var(--font-body)' }}>Bedtime<span className="text-zinc-400 hidden sm:inline"> Beddings &amp; Home</span></button>
           <div className="hidden md:flex items-center gap-6">
             {[['Home','home','/'],['Shop','shop','/shop'],['Track','track','/track']].map(([l,p,h]) => <button key={p} onClick={() => go(p,h)} className={`text-xs font-semibold transition ${page === p ? 'text-black' : 'text-zinc-400 hover:text-zinc-600'}`}>{l}</button>)}
           </div>
-          <div className="flex items-center gap-1">
+          <div className="flex items-center gap-1 min-w-0">
             {/* Shop location. Part of the header's own action row rather than
                 a banner above it: it is a choice the customer makes, not an
                 alert.
 
-                The name is ALWAYS shown, including on a phone. It was hidden
-                below the sm breakpoint to protect search, cart and the menu
-                from crowding -- but a phone is below that breakpoint, so the
-                one place the customer most needs to know which branch they
-                are shopping was the one place that never said. It truncates
-                instead, which costs a few pixels and never the answer. */}
+                The name is ALWAYS shown IN FULL, including on a phone, and
+                the wordmark above gives up "Beddings & Home" on the narrowest
+                screens to make room. Measured on a Pixel: the nav has 448px
+                inside it, the full wordmark takes 254 and search and cart 80,
+                which leaves about nine characters -- and "Makati Hill Junc..."
+                is not a branch name. The brand is still on every page, in the
+                tab title and in the footer; the branch is only here.
+
+                On a phone narrower than that it truncates rather than pushing
+                the cart off the edge -- a graceful last resort, not the normal
+                case. */}
             {branches.length > 1 && (
               <button onClick={() => setBranchPicker(true)}
                 aria-label={`Shop location: ${branch?.name || 'choose'}`}
-                className="flex items-center gap-1.5 h-10 px-2.5 rounded-full text-zinc-500 hover:text-zinc-900 hover:bg-zinc-50 transition">
+                className="flex items-center gap-1.5 h-10 px-2.5 min-w-0 rounded-full text-zinc-500 hover:text-zinc-900 hover:bg-zinc-50 transition">
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" className="shrink-0">
                   <path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 1 1 16 0Z" /><circle cx="12" cy="10" r="3" />
                 </svg>
-                <span className="text-xs font-semibold whitespace-nowrap truncate max-w-[80px] sm:max-w-none">{branch?.name || 'Location'}</span>
+                <span className="text-xs font-semibold whitespace-nowrap truncate">{branch?.name || 'Location'}</span>
                 <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" className="shrink-0 opacity-50">
                   <path d="m6 9 6 6 6-6" />
                 </svg>

@@ -242,8 +242,9 @@ export default function WhatsAppOrders({ onPrintReceipt }) {
     const qr = await qrDataUri(deliverUrl)
 
     // The origin, only when it is not the default branch -- a packer sorting
-    // a tray of Accra labels does not need "ACCRA" on every one, but a Ho
-    // parcel going out of the same room does need to be spottable.
+    // a tray of Makati labels does not need "MAKATI" on every one, but a Ho
+    // parcel going out of the same room does need to be spottable. The code,
+    // not the name: it is a 50mm label, and HO is read at a glance.
     const ob = branches.find(x => x.id === o.branchId)
     const withOrigin = { ...o, branchCode: ob && !ob.is_default ? ob.code : '' }
     const html = deliveryLabelHTML(withOrigin, { qr, deliverUrl, shop: SHOP })
@@ -357,9 +358,9 @@ export default function WhatsAppOrders({ onPrintReceipt }) {
                     {order.source === 'whatsapp' && <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-[#0e7c86]/10 text-[#0e7c86]">WHATSAPP</span>}
                     {order.source === 'walkin' && <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-stone-100 text-stone-500">WALK-IN</span>}
                     {/* Origin, shown only when it is NOT the default branch.
-                        Tagging every Accra order "ACCRA" would put a badge on
-                        almost every row and teach people to stop reading them;
-                        the ones that need noticing are the ones that differ. */}
+                        Tagging every Makati order would put a badge on almost
+                        every row and teach people to stop reading them; the
+                        ones that need noticing are the ones that differ. */}
                     {(() => {
                       const b = branches.find(x => x.id === order.branchId)
                       if (!b || b.is_default) return null

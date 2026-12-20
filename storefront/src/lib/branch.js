@@ -31,6 +31,20 @@
 
 const KEY = 'shop-branch'
 
+/**
+ * Campaign slugs that a branch used to answer to.
+ *
+ * The Accra branch was renamed to Makati Hill Junction and its slug went with
+ * it. Links printed, pasted and shared before that still say /accra, and they
+ * have to keep landing on the same branch -- falling through to "whatever this
+ * browser remembered" would put someone who browsed Ho yesterday into Ho on an
+ * Accra link, which is the one thing a campaign link exists to prevent.
+ *
+ * Only the client needs this. On the server resolve_branch() already falls back
+ * to the default branch, which is this same one.
+ */
+const LEGACY = { accra: 'makati' }
+
 /** Slugs that are never a branch, so /checkout is not read as a campaign. */
 const RESERVED = new Set([
   'shop', 'cart', 'checkout', 'track', 'pay', 'order', 'orders',
@@ -48,7 +62,8 @@ const RESERVED = new Set([
 export function pickBranch(loc, slugs, fallback, stored) {
   const known = new Set((slugs || []).map((s) => String(s).toLowerCase()))
   const ok = (v) => {
-    const s = String(v || '').trim().toLowerCase()
+    let s = String(v || '').trim().toLowerCase()
+    if (s && !known.has(s) && LEGACY[s]) s = LEGACY[s]
     return s && known.has(s) ? s : null
   }
 
@@ -80,14 +95,4 @@ export function storeBranch(slug) {
     if (slug) localStorage.setItem(KEY, String(slug))
     else localStorage.removeItem(KEY)
   } catch { /* private browsing; the URL still decides each load */ }
-}
-
-/**
- * How to show it. One line, no flag, no second logo: it is still one shop.
- * The default branch says nothing at all -- a customer in Accra should not be
- * told they are "shopping from Accra" when that is simply the shop.
- */
-export function branchLabel(branch, isDefault) {
-  if (!branch || isDefault) return ''
-  return `Shopping from: ${branch.display_name || branch.name}`
 }

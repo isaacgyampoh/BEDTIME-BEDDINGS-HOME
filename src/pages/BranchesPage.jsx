@@ -213,7 +213,7 @@ export default function BranchesPage() {
                 Display name <span className="font-normal text-gray-400">(optional)</span>
               </label>
               <input className="w-full h-13 px-4 bg-gray-50 border-2 border-gray-200 rounded-xl text-base"
-                placeholder="e.g. Accra / Makati" value={form.display_name}
+                placeholder="e.g. Makati Hill Junction branch" value={form.display_name}
                 onChange={e => setForm({ ...form, display_name: e.target.value })} />
             </div>
             <div className="grid grid-cols-2 gap-3.5">
