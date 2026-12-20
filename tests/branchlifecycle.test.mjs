@@ -85,3 +85,33 @@ t.eq('the two copies label states identically',
   JSON.stringify(pos.BRANCH_STATE_LABEL), JSON.stringify(shop.BRANCH_STATE_LABEL))
 t.eq('and list the same statuses',
   pos.BRANCH_STATUSES.join(','), shop.BRANCH_STATUSES.join(','))
+
+// ── closing a branch must not hide what it did ────────────────────────────
+// Reports' per-branch breakdown used to be built from `branches.filter(active)`,
+// so the moment an owner closed Ho at the end of the campaign, Ho's takings
+// vanished from the breakdown -- which reads as if the money had gone. This
+// rule lives in the till app only: the shop front has no history screens.
+const MAIN = { id: 'main', name: 'McCarthy', status: 'active', is_default: true }
+const SHUT = { id: 'ho', name: 'Ho branch', status: 'inactive' }
+const names = (rows) => rows.map(b => b.id).join(',')
+const sold = (counts) => (b) => counts[b.id] || 0
+
+t.eq('an open branch is on the breakdown with nothing recorded',
+  names(pos.branchesForHistory([MAIN, SHUT], sold({}), NOW)), 'main')
+t.eq('a closed branch that took money stays on it',
+  names(pos.branchesForHistory([MAIN, SHUT], sold({ ho: 2 }), NOW)), 'main,ho')
+t.eq('a closed branch that never traded does not',
+  names(pos.branchesForHistory([MAIN, SHUT], sold({ ho: 0 }), NOW)), 'main')
+t.eq('archiving it does not hide its history either',
+  names(pos.branchesForHistory([MAIN, { ...SHUT, status: 'archived' }], sold({ ho: 7 }), NOW)), 'main,ho')
+t.eq('a branch whose period has ended keeps its history',
+  names(pos.branchesForHistory(
+    [MAIN, { ...SHUT, status: 'active', active_until: '2026-12-25T00:00:00Z' }],
+    sold({ ho: 1 }), ms('2026-12-26T00:00:00Z'))), 'main,ho')
+t.eq('and is dropped once there is nothing left to show',
+  names(pos.branchesForHistory(
+    [MAIN, { ...SHUT, status: 'active', active_until: '2026-12-25T00:00:00Z' }],
+    sold({}), ms('2026-12-26T00:00:00Z'))), 'main')
+t.eq('no counter at all keeps only what trades',
+  names(pos.branchesForHistory([MAIN, SHUT], null, NOW)), 'main')
+t.eq('nothing at all is handled', names(pos.branchesForHistory(null, sold({}), NOW)), '')

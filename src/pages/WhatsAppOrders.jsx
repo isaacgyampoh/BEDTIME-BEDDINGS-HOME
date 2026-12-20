@@ -10,6 +10,7 @@ import { askText, askConfirm } from '../components/PromptDialog'
 import { printDocument, lastPrintError } from '../lib/printer'
 import { deliveryLabelHTML, qrDataUri } from '../lib/deliveryLabel'
 import { normalisePhone } from '../lib/phone'
+import { branchIsOpen } from '../lib/branchLifecycle'
 
 
 /** A headline number, marked with ~ when it is not a database count. */
@@ -299,17 +300,21 @@ export default function WhatsAppOrders({ onPrintReceipt }) {
       <input className="w-full h-10 px-4 bg-white rounded-xl text-sm placeholder:text-stone-300 border border-gray-100 focus:outline-none focus:ring-2 focus:ring-gray-400/30 mb-4" placeholder="Search by name, phone, or order #..." value={search} onChange={e => setSearch(e.target.value)} />
 
       {/* Origin filter. Hidden entirely while the shop has one branch: a
-          control with a single choice is just clutter on a till. */}
-      {branches.filter(b => b.active).length > 1 && (
+          control with a single choice is just clutter on a till. A branch that
+          has been closed stays in the row, marked, because the orders it took
+          are still on file and a filter it has dropped out of cannot find
+          them. Order counts here come from the newest few hundred orders
+          only, so they are no basis for deciding what to show. */}
+      {branches.length > 1 && (
         <div className="flex gap-1.5 mb-3 overflow-x-auto scrollbar-hide">
           <button onClick={() => setBranchFilter('all')}
             className={`h-8 px-4 rounded-full text-xs font-semibold whitespace-nowrap transition ${branchFilter === 'all' ? 'bg-gray-900 text-white' : 'bg-white text-stone-400'}`}>
             All branches
           </button>
-          {branches.filter(b => b.active).map(b => (
+          {branches.map(b => (
             <button key={b.id} onClick={() => setBranchFilter(b.id)}
               className={`h-8 px-4 rounded-full text-xs font-semibold whitespace-nowrap transition ${branchFilter === b.id ? 'bg-gray-900 text-white' : 'bg-white text-stone-400'}`}>
-              {b.display_name || b.name}
+              {b.display_name || b.name}{branchIsOpen(b) ? '' : ' · closed'}
             </button>
           ))}
         </div>

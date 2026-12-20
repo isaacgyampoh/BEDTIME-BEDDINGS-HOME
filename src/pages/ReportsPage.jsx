@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useStore } from '../hooks/useStore'
 import { money, num, today, weekStartDate, monthStart, isoDate, fmtDate } from '../lib/utils'
+import { branchesForHistory, branchIsOpen } from '../lib/branchLifecycle'
 
 // min-w-0 is load-bearing. Every Section is a grid item, and a grid item
 // defaults to `min-width: auto`, which resolves to its MIN-CONTENT width --
@@ -56,21 +57,28 @@ export default function ReportsPage() {
   // Inventory is deliberately absent: stock is central, and showing it per
   // branch would imply Ho holds its own, which is exactly the impression the
   // business does not want.
+  //
+  // A closed branch stays here for as long as it has anything on file. An
+  // owner who shuts Ho at the end of the campaign still has to be able to see
+  // what Ho took -- dropping the row would read as if the money had gone.
   const byBranch = (() => {
     if (!Array.isArray(branches) || branches.length < 2) return []
-    return branches.filter(b => b.active).map(b => {
-      const mine = fSales.filter(x => x.branchId === b.id)
+    const salesIn = (b) => fSales.filter(x => x.branchId === b.id)
+    const ordersIn = (b) => (waOrders || []).filter(o => o.branchId === b.id)
+    const recorded = (b) => salesIn(b).length + ordersIn(b).length
+    return branchesForHistory(branches, recorded).map(b => {
+      const mine = salesIn(b)
       const revenue = mine.reduce((a, x) => a + num(x.total), 0)
       const units = mine.reduce((a, x) => a + (x.items || []).reduce((n, it) => n + num(it.qty), 0), 0)
-      const orders = (waOrders || []).filter(o => o.branchId === b.id).length
       return {
         id: b.id,
         name: b.display_name || b.name,
         code: b.code,
+        open: branchIsOpen(b),
         sales: mine.length,
         revenue,
         units,
-        orders,
+        orders: ordersIn(b).length,
         aov: mine.length ? revenue / mine.length : 0,
       }
     })
@@ -268,7 +276,10 @@ export default function ReportsPage() {
                   <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-gray-900 text-white flex-shrink-0">{b.code}</span>
                   <div className="flex-1 min-w-0">
                     <div className="flex justify-between items-baseline gap-2 min-w-0">
-                      <span className="text-sm font-semibold text-gray-700 truncate min-w-0">{b.name}</span>
+                      <span className="text-sm font-semibold text-gray-700 truncate min-w-0">
+                        {b.name}
+                        {!b.open && <span className="ml-1.5 text-[10px] font-bold text-amber-600 uppercase tracking-wide">closed</span>}
+                      </span>
                       <span className="text-sm font-bold text-gray-900 whitespace-nowrap shrink-0">{money(b.revenue)}</span>
                     </div>
                     <div className="text-[11px] text-gray-400 mt-0.5">
@@ -279,7 +290,8 @@ export default function ReportsPage() {
               ))}
             </div>
             <p className="text-[11px] text-gray-400 mt-3 pt-3 border-t border-gray-100">
-              Stock is central: both branches sell from one inventory, so there is no per-branch stock figure.
+              Stock is central: every branch sells from one inventory, so there is no per-branch stock figure.
+              A closed branch keeps its history here.
             </p>
           </Section>
         )}

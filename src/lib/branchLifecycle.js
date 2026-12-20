@@ -92,3 +92,23 @@ export function nextBranchBoundary(branches, now = Date.now()) {
   }
   return soonest
 }
+
+/**
+ * Which branches belong on a screen that looks at the past.
+ *
+ * Closing Ho must never hide what Ho sold. The breakdown in Reports, the
+ * origin filter over orders and the branch filter over promotions are all
+ * records of things that happened, and a branch that stops trading did not
+ * stop having happened. So a branch belongs on a history screen while it is
+ * still trading, OR whenever anything at all is recorded against it -- which
+ * leaves only one kind of branch out, the one that closed having never
+ * traded, and that is the only one with nothing to show.
+ *
+ * `recorded` returns how much is on file for a branch: sales, orders,
+ * promotions, whatever that particular screen is listing.
+ */
+export function branchesForHistory(branches, recorded, now = Date.now()) {
+  if (!Array.isArray(branches)) return []
+  const count = typeof recorded === 'function' ? recorded : () => 0
+  return branches.filter(b => b && (branchIsOpen(b, now) || Number(count(b)) > 0))
+}

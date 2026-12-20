@@ -7,6 +7,7 @@ import toast from 'react-hot-toast'
 import { adminDelete } from '../lib/adminActions'
 import { matchProducts, toItem, applyPercent, applyFixed, validate, summarise, groupProducts } from '../lib/promoBuilder'
 import { promoStatus, STATUS_LABEL, scopeLabel, promoSummary, validateScope, SCOPE_ALL, SCOPE_SELECTED } from '../lib/promoScope'
+import { branchIsOpen, branchStatus, nextBranchBoundary } from '../lib/branchLifecycle'
 
 /** Matches shown at once. The shop has 652 products; the list is for picking
  *  from, not for reading, and "Add all" does not care how many are drawn. */
@@ -48,7 +49,33 @@ export default function PromosPage() {
   // Which promos have had their full item list opened.
   const [expanded, setExpanded] = useState(() => new Set())
 
-  const activeBranches = useMemo(() => branches.filter(b => b.active), [branches])
+  // A branch whose operating period ends while this screen is open has to
+  // stop reading as open here too. Nothing is written at that instant, so
+  // there is no change to notice -- the boundary is simply waited for.
+  const [clock, setClock] = useState(0)
+  useEffect(() => {
+    const at = nextBranchBoundary(branches)
+    if (at === null) return
+    const id = setTimeout(() => setClock(n => n + 1), Math.min(at - Date.now() + 1000, 0x7fffffff))
+    return () => clearTimeout(id)
+  }, [branches, clock])
+
+  // Two different questions, two different lists.
+  //
+  // Filtering the promotions already on file is a question about the past: a
+  // promotion scoped to Ho does not stop existing when Ho closes, so every
+  // branch stays in that row, marked when it is shut. Choosing where a NEW
+  // promotion runs is a question about trading, and a closed branch is still
+  // a legitimate answer -- an owner preparing the next Ho campaign before
+  // reopening it should not have to wait -- so it is offered with a plain
+  // warning that it will not apply until the branch is back.
+  const scopeBranches = useMemo(
+    () => branches.filter(b => branchStatus(b) !== 'archived'), [branches])
+  const shutScoped = useMemo(
+    () => (form.scope === SCOPE_SELECTED ? form.branchIds : [])
+      .map(id => branches.find(b => b.id === id))
+      .filter(b => b && !branchIsOpen(b, clock)),
+    [form.scope, form.branchIds, branches, clock])
   const formSummary = useMemo(
     () => promoSummary({ ...form, itemCount: form.items.length, branches }),
     [form, branches])
@@ -228,11 +255,11 @@ export default function PromosPage() {
               one branch, so a single-branch shop sees no extra furniture. */}
           {promos.length > 0 && (
             <div className="flex flex-wrap items-center gap-2 pb-1">
-              {activeBranches.length > 1 && (
+              {branches.length > 1 && (
                 <div className="flex gap-1 bg-white rounded-xl p-1 border border-gray-100">
                   <button onClick={() => setBranchFilter('all')} className={`h-8 px-3 rounded-lg text-xs font-semibold transition ${branchFilter === 'all' ? 'bg-gray-800 text-white' : 'text-stone-500'}`}>All</button>
-                  {activeBranches.map(b => (
-                    <button key={b.id} onClick={() => setBranchFilter(b.id)} className={`h-8 px-3 rounded-lg text-xs font-semibold transition ${branchFilter === b.id ? 'bg-gray-800 text-white' : 'text-stone-500'}`}>{b.name}</button>
+                  {branches.map(b => (
+                    <button key={b.id} onClick={() => setBranchFilter(b.id)} className={`h-8 px-3 rounded-lg text-xs font-semibold transition ${branchFilter === b.id ? 'bg-gray-800 text-white' : 'text-stone-500'}`}>{b.name}{branchIsOpen(b, clock) ? '' : ' · closed'}</button>
                   ))}
                 </div>
               )}
@@ -350,7 +377,7 @@ export default function PromosPage() {
                 className={`h-11 rounded-xl text-xs font-bold border-2 transition ${form.scope === SCOPE_ALL ? 'border-gray-900 bg-gray-900 text-white' : 'border-gray-200 text-gray-600'}`}>
                 All branches
               </button>
-              {activeBranches.map(b => {
+              {scopeBranches.map(b => {
                 const only = form.scope === SCOPE_SELECTED && form.branchIds.length === 1 && form.branchIds[0] === b.id
                 return (
                   <button key={b.id} type="button"
@@ -368,7 +395,7 @@ export default function PromosPage() {
             </div>
             {form.scope === SCOPE_SELECTED && (
               <div className="flex flex-wrap gap-2 mt-3 pt-3 border-t border-gray-100">
-                {activeBranches.map(b => {
+                {scopeBranches.map(b => {
                   const on = form.branchIds.includes(b.id)
                   return (
                     <button key={b.id} type="button"
@@ -382,6 +409,12 @@ export default function PromosPage() {
             )}
             {!form.scope && (
               <p className="text-[11px] font-semibold text-amber-600 mt-3">Choose one before saving.</p>
+            )}
+            {shutScoped.length > 0 && (
+              <p className="text-[11px] font-semibold text-amber-600 mt-3">
+                {shutScoped.map(b => b.display_name || b.name).join(' and ')}
+                {shutScoped.length === 1 ? ' is' : ' are'} closed right now. This promotion is saved and waits — it starts applying the moment the branch reopens.
+              </p>
             )}
           </div>
 
