@@ -45,7 +45,7 @@ jobs:
         run: |
           set -o pipefail
           if ! npm test 2>&1 | tee test-output.txt; then
-            echo "::error::$(grep -iE '✗|failed|Error' test-output.txt | tail -12 | tr '\n' ' § ')"
+            echo "::error::$(tail -30 test-output.txt | tr '\n' '~')"
             exit 1
           fi
 
