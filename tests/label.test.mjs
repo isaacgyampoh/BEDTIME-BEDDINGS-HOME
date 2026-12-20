@@ -151,7 +151,12 @@ t.ok('58mm narrows the body', narrow.includes('width:48mm'))
       // the business listing, and the tel: link in the pre-JavaScript content
       // all have to carry it literally. They are still covered by the
       // old-number check above, which is what actually matters.
-      const isEntryDoc = /(^|\/)index\.html$/.test(f)
+      // Either separator: walk() uses path.join, so this is
+      // `storefront\\index.html` on Windows and the forward-slash-only
+      // form matched nothing there -- the exclusion silently stopped
+      // applying and the test reported the very files it allows. The
+      // release build is the only Windows run, so it surfaced there.
+      const isEntryDoc = /(^|[\\/])index\.html$/.test(f)
       if (!isDef && !isEntryDoc) defs.push(`${f}:${i + 1}`)
     })
   }
