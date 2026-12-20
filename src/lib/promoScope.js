@@ -198,3 +198,23 @@ export function nextPromoBoundary(promos, now = Date.now()) {
   }
   return soonest
 }
+
+/**
+ * What a NEW promotion should be scoped to, given the branch being worked in.
+ *
+ * Switch to Ho, make a promotion, and it is a Ho promotion -- that is the
+ * whole point of the branch switcher. But the one thing this must never
+ * default to is every branch: that is how a Ho campaign quietly runs in the
+ * main branch and gives margin away there. So with no branch selected, or one
+ * that is not trading, it returns an EMPTY scope that the manager has to
+ * answer for themselves.
+ *
+ * Returns { scope, branchIds } ready to spread into the form.
+ */
+export function newPromoScope(branchId, branches, isOpen) {
+  const open = typeof isOpen === 'function' ? isOpen : () => true
+  const here = (branches || []).find(b => b && b.id === branchId && open(b))
+  return here
+    ? { scope: SCOPE_SELECTED, branchIds: [here.id] }
+    : { scope: '', branchIds: [] }
+}

@@ -20,10 +20,15 @@ function Figure({ of }) {
 }
 
 export default function WhatsAppOrders({ onPrintReceipt }) {
-  const { waOrders, waFilter, setWAFilter, refreshWAOrders, user, setLoading, loadAll, beginTx, endTx, counts, refreshCounts, branches } = useStore()
+  const { waOrders, waFilter, setWAFilter, refreshWAOrders, user, setLoading, loadAll, beginTx, endTx, counts, refreshCounts, branches, tillBranchId } = useStore()
   // Which origin to show. Separate from the status filter so a packer can ask
   // "Ho orders awaiting payment" rather than having to choose one or the other.
-  const [branchFilter, setBranchFilter] = useState('all')
+  // The origin filter starts on whichever branch the switcher is set to, so
+  // "switch to Ho, open Orders" shows Ho's orders without a second choice.
+  // "All branches" is still one tap away -- central admin has to be able to
+  // see the whole business, which is the point of one order book.
+  const [branchFilter, setBranchFilter] = useState(() => tillBranchId || 'all')
+  useEffect(() => { setBranchFilter(tillBranchId || 'all') }, [tillBranchId])
   const [search, setSearch] = useState('')
 
   // Auto-reconcile: check recent pending orders against NaloPay and confirm any

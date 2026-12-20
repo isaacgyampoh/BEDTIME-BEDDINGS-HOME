@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react'
 import SyncStatus from './SyncStatus'
 import { useStore } from '../hooks/useStore'
+import BranchSwitcher from './BranchSwitcher'
 import { LogoMark } from './Logo'
 import { ECOMMERCE_ENABLED } from '../lib/utils'
 import { openCustomerScreenManual } from '../hooks/useCustomerDisplay'
@@ -176,6 +177,18 @@ export default function Navigation({ onOpenCart }) {
         </button>
       </div>
 
+      {/* Which branch these screens are working in. Above the navigation
+          because it changes what every item below it shows -- Products, POS,
+          Promotions, Orders and Reports all follow it. Hidden entirely while
+          the shop has one trading branch. */}
+      {/* Always rendered, like the collapse toggle above it and for the same
+          reason: on a no-hover terminal a collapsed sidebar would otherwise
+          put the branch beyond reach entirely. Collapsed it is the pin icon
+          alone, and the menu opens out over the content. */}
+      <div className={`flex-shrink-0 pt-3 ${expanded ? 'px-3' : 'px-2.5'}`}>
+        <BranchSwitcher tone="dark" iconOnly={!expanded} />
+      </div>
+
       {/* Nav groups */}
       <nav className="flex-1 overflow-y-auto overflow-x-hidden py-3 scrollbar-hide">
         {groups.map(g => (
@@ -249,7 +262,11 @@ export default function Navigation({ onOpenCart }) {
           <SyncStatus />
         </span>
       </div>
-      <button onClick={() => setMobileOpen(true)} className="w-9 h-9 rounded-xl bg-gray-900 flex items-center justify-center text-white">
+      {/* max-w so a long branch name cannot squeeze the burger off a phone. */}
+      <div className="flex-shrink-0 max-w-[132px]">
+        <BranchSwitcher tone="light" compact />
+      </div>
+      <button onClick={() => setMobileOpen(true)} className="w-9 h-9 rounded-xl bg-gray-900 flex items-center justify-center text-white flex-shrink-0">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M3 12h18M3 6h18M3 18h18"/></svg>
       </button>
     </header>

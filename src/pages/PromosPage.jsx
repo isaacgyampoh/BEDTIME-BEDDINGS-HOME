@@ -6,7 +6,7 @@ import Modal from '../components/Modal'
 import toast from 'react-hot-toast'
 import { adminDelete } from '../lib/adminActions'
 import { matchProducts, toItem, applyPercent, applyFixed, validate, summarise, groupProducts } from '../lib/promoBuilder'
-import { promoStatus, STATUS_LABEL, scopeLabel, promoSummary, validateScope, SCOPE_ALL, SCOPE_SELECTED } from '../lib/promoScope'
+import { promoStatus, STATUS_LABEL, scopeLabel, promoSummary, validateScope, newPromoScope, SCOPE_ALL, SCOPE_SELECTED } from '../lib/promoScope'
 import { branchIsOpen, branchStatus, nextBranchBoundary } from '../lib/branchLifecycle'
 
 /** Matches shown at once. The shop has 652 products; the list is for picking
@@ -21,10 +21,13 @@ function Thumb({ src }) {
 }
 
 export default function PromosPage() {
-  const { promos, bundles, products, refreshPromos, refreshBundles, setLoading, branches } = useStore()
+  const { promos, bundles, products, refreshPromos, refreshBundles, setLoading, branches, tillBranchId } = useStore()
   // promo_id -> [branch_id]. Absent or empty means every branch.
   const [scopes, setScopes] = useState({})
-  const [branchFilter, setBranchFilter] = useState('all')
+  // The list starts on the branch the switcher is set to, so "switch to Ho,
+  // open Promotions" shows Ho's promotions. "All" stays one tap away.
+  const [branchFilter, setBranchFilter] = useState(() => tillBranchId || 'all')
+  useEffect(() => { setBranchFilter(tillBranchId || 'all') }, [tillBranchId])
   const [statusFilter, setStatusFilter] = useState('all')
 
   const loadScopes = useCallback(async () => {
@@ -92,9 +95,22 @@ export default function PromosPage() {
 
   // Promo functions
   const resetPicker = () => { setPick({ query: '', category: 'all' }); setBulk({ pct: '', price: '' }) }
-  // scope starts EMPTY on a new promotion so the manager has to choose. A
-  // default of 'all' is how a Ho campaign quietly runs in Accra.
-  const openNewPromo = () => { setForm({ id: '', name: '', startDate: today(), endDate: '', startTime: '', endTime: '', scope: '', branchIds: [], items: [] }); resetPicker(); setModal(true) }
+  // A new promotion starts scoped to the branch she is working in: switch to
+  // Ho, make a promotion, and it is a Ho promotion. She can still widen it to
+  // every branch in one tap, which management occasionally wants.
+  //
+  // What it must NEVER default to is "all branches". That is how a Ho campaign
+  // quietly runs in the main branch and gives away margin there. So with no
+  // branch selected the scope stays empty and has to be chosen -- the
+  // deliberate choice this screen has always required, now pre-answered only
+  // when the switcher has already answered it.
+  const openNewPromo = () => {
+    setForm({
+      id: '', name: '', startDate: today(), endDate: '', startTime: '', endTime: '', items: [],
+      ...newPromoScope(tillBranchId, branches, branchIsOpen),
+    })
+    resetPicker(); setModal(true)
+  }
   const openEditPromo = (p) => {
     const ids = scopes[p.id] || []
     setForm({

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { useStore } from '../hooks/useStore'
 import { money, num, today, weekStartDate, monthStart, isoDate, fmtDate } from '../lib/utils'
 import { branchesForHistory, branchIsOpen } from '../lib/branchLifecycle'
@@ -30,8 +30,21 @@ const Kpi = ({ label, value, sub, accent }) => (
 )
 
 export default function ReportsPage() {
-  const { sales, expenses, refunds, branches, waOrders } = useStore()
+  const { sales, expenses, refunds, branches, waOrders, tillBranchId } = useStore()
   const [tab, setTab] = useState('today')
+
+  // All Branches | Main | Ho. Starts on whichever branch the switcher is set
+  // to, so "switch to Ho, open Reports" reads Ho's figures -- but the owner
+  // has to be able to see the whole business too, so All Branches is one tap
+  // away and is what the combined totals have always meant.
+  //
+  // Expenses and refunds are NOT branch-stamped in the data, so a per-branch
+  // view cannot honestly split them. It says so rather than quietly dividing
+  // them or showing the group's figure against one branch's name.
+  const [branchView, setBranchView] = useState(() => tillBranchId || 'all')
+  useEffect(() => { setBranchView(tillBranchId || 'all') }, [tillBranchId])
+  const viewBranch = branches.find(b => b.id === branchView) || null
+  const oneBranch = !!viewBranch
 
   const t = today(), ws = weekStartDate(), ms = monthStart()
 
@@ -48,7 +61,8 @@ export default function ReportsPage() {
     return list
   }
 
-  const fSales = filterSales(sales.filter(s => !s.voided))
+  const inView = (branchId) => !oneBranch || branchId === viewBranch.id
+  const fSales = filterSales(sales.filter(s => !s.voided && inView(s.branchId)))
 
   // Per-branch performance. Consolidated totals above are untouched -- this
   // is a breakdown of the same figures, not a second set of books, which is
@@ -201,6 +215,29 @@ export default function ReportsPage() {
         ))}
       </div>
 
+      {/* Branch view. Hidden while there is only one branch to look at. */}
+      {branches.length > 1 && (
+        <div className="inline-flex bg-gray-100 rounded-lg p-1 mb-6 ml-0 md:ml-3 flex-wrap">
+          <button onClick={() => setBranchView('all')}
+            className={`h-9 px-4 rounded-md text-[13px] font-semibold whitespace-nowrap transition-all ${branchView === 'all' ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-500 hover:text-gray-700'}`}>
+            All Branches
+          </button>
+          {branches.map(b => (
+            <button key={b.id} onClick={() => setBranchView(b.id)}
+              className={`h-9 px-4 rounded-md text-[13px] font-semibold whitespace-nowrap transition-all ${branchView === b.id ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-500 hover:text-gray-700'}`}>
+              {b.display_name || b.name}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {oneBranch && (
+        <p className="text-[11px] text-gray-400 mb-4 -mt-2">
+          Showing {viewBranch.display_name || viewBranch.name} only. Expenses and refunds are
+          recorded for the business as a whole, not per branch, so those figures stay group-wide.
+        </p>
+      )}
+
       {/* Summary strip — unified, not scattered cards */}
       <div className="bg-white rounded-xl border border-gray-200/80 mb-5 overflow-hidden">
         <div className="grid grid-cols-2 md:grid-cols-4 divide-x divide-y md:divide-y-0 divide-gray-100">
@@ -268,7 +305,10 @@ export default function ReportsPage() {
       <div className="grid md:grid-cols-2 gap-5 mb-5">
         {/* Branch performance. Rendered only when there is more than one
             branch, so a single-branch shop sees the report it always had. */}
-        {byBranch.length > 1 && (
+        {/* Only in the combined view. Narrowed to one branch the other rows
+            would all read zero, which looks like a shop that stopped selling
+            rather than a filter that is doing its job. */}
+        {!oneBranch && byBranch.length > 1 && (
           <Section title="By Branch">
             <div className="space-y-2.5">
               {byBranch.map(b => (

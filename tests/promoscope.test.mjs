@@ -172,3 +172,39 @@ t.eq('"selected" with a branch is valid',
     nextPromoBoundary([{ ...hoOnly, startDate: '2026-12-25', endDate: '2026-12-26', startsAt: '2026-12-20T12:00:00+00:00' }], ms('2026-12-20T13:00:00Z')),
     ms('2026-12-25T00:00:00Z'))
 }
+
+// ── what a new promotion is scoped to ─────────────────────────────────────
+// The branch switcher pre-answers this: work in Ho, make a promotion, get a Ho
+// promotion. The one answer it must never give on its own is "every branch",
+// because that runs a Ho campaign in the main branch and gives margin away.
+{
+  const { newPromoScope } = await import('../src/lib/promoScope.js')
+  const open = b => b.status !== 'inactive'
+  const BRANCHES = [
+    { id: 'main', name: 'McCarthy', status: 'active', is_default: true },
+    { id: 'ho', name: 'Ho branch', status: 'active' },
+  ]
+  const shut = [BRANCHES[0], { ...BRANCHES[1], status: 'inactive' }]
+
+  t.eq('working in Ho scopes a new promotion to Ho',
+    JSON.stringify(newPromoScope('ho', BRANCHES, open)),
+    JSON.stringify({ scope: 'selected', branchIds: ['ho'] }))
+  t.eq('working in the main branch scopes it there',
+    JSON.stringify(newPromoScope('main', BRANCHES, open)),
+    JSON.stringify({ scope: 'selected', branchIds: ['main'] }))
+  t.eq('with no branch chosen the manager still has to choose',
+    JSON.stringify(newPromoScope('', BRANCHES, open)),
+    JSON.stringify({ scope: '', branchIds: [] }))
+  t.eq('a branch that is not trading is not assumed either',
+    JSON.stringify(newPromoScope('ho', shut, open)),
+    JSON.stringify({ scope: '', branchIds: [] }))
+  t.eq('an unknown branch id is not trusted',
+    JSON.stringify(newPromoScope('nowhere', BRANCHES, open)),
+    JSON.stringify({ scope: '', branchIds: [] }))
+  t.eq('and no branches at all is handled',
+    JSON.stringify(newPromoScope('ho', null, open)),
+    JSON.stringify({ scope: '', branchIds: [] }))
+  t.ok('it never defaults to every branch',
+    ['ho', 'main', '', 'nowhere', null].every(id =>
+      newPromoScope(id, BRANCHES, open).scope !== SCOPE_ALL))
+}
