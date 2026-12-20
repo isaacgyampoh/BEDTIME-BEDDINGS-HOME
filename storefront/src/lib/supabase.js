@@ -7,9 +7,13 @@ import { createClient } from '@supabase/supabase-js'
 // restored into a NEW project, the shop could not have been repointed without a
 // code change and a rebuild. The current project stays the default, so existing
 // deploys keep working with no configuration.
-const url = import.meta.env.VITE_SUPABASE_URL || 'https://wqkgfvmvuljzexhevlnp.supabase.co'
+// The default is the LIVE backend. It used to be the hosted Supabase project,
+// which was retired on 25 November 2026 and whose hostname no longer resolves --
+// a fallback that silently pointed at nothing. Deploys set these explicitly;
+// the default only matters when one does not.
+const url = import.meta.env.VITE_SUPABASE_URL || 'https://api.bedtimehome.com'
 const key = import.meta.env.VITE_SUPABASE_ANON_KEY ||
-  'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Indxa2dmdm12dWxqemV4aGV2bG5wIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODUwMTc5NzEsImV4cCI6MjEwMDU5Mzk3MX0.BOAaKOnE_RaZtTBa_GED793Xn5hdjRxT4hEvG_Ivkpo'
+  'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJyb2xlIjoiYW5vbiIsImlzcyI6InN1cGFiYXNlIiwiaWF0IjoxNzk1NTM0NTIyLCJleHAiOjIxMTA4OTQ1MjJ9.riVLLDub2YuLym3Umm11Y6KigpHW4Vw6-igjwiOVAV4'
 
 export const SUPABASE_URL = url
 export const supabase = createClient(url, key)

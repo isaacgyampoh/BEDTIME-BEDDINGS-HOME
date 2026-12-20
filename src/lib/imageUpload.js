@@ -33,7 +33,11 @@
  * VITE_IMAGE_HOST and new uploads return to Supabase immediately.
  */
 
-const HOST = String(import.meta.env?.VITE_IMAGE_HOST || '').replace(/\/+$/, '')
+// Same runtime resolution as imageHost.js, so a packaged till uploads to the
+// right place without a new installer.
+import { IMAGE_HOST } from './runtimeConfig.js'
+
+const HOST = String(IMAGE_HOST || '').replace(/\/+$/, '')
 
 /** Is the R2 path configured at all? */
 export function r2Enabled() {

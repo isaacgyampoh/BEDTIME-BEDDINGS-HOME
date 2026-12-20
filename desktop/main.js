@@ -62,6 +62,66 @@ function writeSettings(patch) {
   return next
 }
 
+// ── where this till talks to ───────────────────────────────────────────────
+//
+// THE BUG THIS EXISTS TO END
+//
+// The installer packages a snapshot of dist/ and loads it from disk, so
+// whatever Vite inlined at build time is frozen into the binary. The release
+// workflow passed no VITE_* variables, so every installer compiled in the
+// fallback address -- the hosted Supabase project retired on 25 November
+// 2026, whose hostname now returns NXDOMAIN. An installed till therefore had
+// no way to be pointed anywhere else short of a new installer, which is
+// exactly why it went stale and then dark.
+//
+// The address is now data, not code: a default that ships with the build, an
+// override an operator can set, and a migration that refuses to keep a
+// retired host. Changing where a till points no longer needs a reinstall.
+const LIVE_DEFAULTS = {
+  apiBase: 'https://api.bedtimehome.com',
+  imageHost: 'https://bedtime-images.nanagyams99.workers.dev',
+}
+
+// Hosts that must never be used again, whatever a saved setting says.
+const RETIRED_HOSTS = ['wqkgfvmvuljzexhevlnp.supabase.co']
+const isRetired = (u) => RETIRED_HOSTS.some((h) => String(u || '').includes(h))
+
+/**
+ * The config handed to the renderer.
+ *
+ * Only the ADDRESS is migrated away from a retired host. Nothing else in the
+ * settings file is touched, because the same file holds the printer, kiosk,
+ * display and register settings a shop has configured by hand -- and because
+ * held carts and unsynced work live in the window's own storage, which this
+ * never clears.
+ */
+function resolveConfig() {
+  const saved = readSettings()
+  const out = { ...LIVE_DEFAULTS }
+
+  if (typeof saved.apiBase === 'string' && saved.apiBase.trim()) out.apiBase = saved.apiBase.trim()
+  if (typeof saved.imageHost === 'string') out.imageHost = saved.imageHost.trim()
+  if (typeof saved.anonKey === 'string' && saved.anonKey.trim()) out.anonKey = saved.anonKey.trim()
+
+  // A till upgraded from an old build may be carrying the retired project in
+  // its saved settings. Drop it rather than hand it back, and record that we
+  // did so -- a silent repoint is the kind of thing nobody can explain later.
+  let migrated = null
+  if (isRetired(out.apiBase)) {
+    migrated = out.apiBase
+    out.apiBase = LIVE_DEFAULTS.apiBase
+    delete out.anonKey                       // the retired project's key 401s
+  }
+  if (isRetired(out.imageHost)) out.imageHost = LIVE_DEFAULTS.imageHost
+
+  if (migrated) {
+    writeSettings({ apiBase: out.apiBase, imageHost: out.imageHost, anonKey: undefined,
+                    apiBaseMigratedFrom: migrated, apiBaseMigratedAt: new Date().toISOString() })
+    console.warn('[pos] repointed this till away from a retired backend:', migrated, '->', out.apiBase)
+  }
+  return out
+}
+
 // ── windows ────────────────────────────────────────────────────────────────
 function createMainWindow() {
   const saved = readSettings()
@@ -78,6 +138,12 @@ function createMainWindow() {
       nodeIntegration: false,
       sandbox: false,                      // preload needs require()
       spellcheck: false,
+      // Synchronously, because the renderer decides its API address at module
+      // scope -- before any async IPC could answer. argv is the only channel
+      // that is already there when the first line of the bundle runs.
+      additionalArguments: [
+        '--pos-config=' + Buffer.from(JSON.stringify(resolveConfig()), 'utf8').toString('base64'),
+      ],
     },
   })
 

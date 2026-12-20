@@ -7,9 +7,35 @@
  */
 const { contextBridge, ipcRenderer } = require('electron')
 
+/**
+ * Where this till talks to, read from argv so it is available SYNCHRONOUSLY.
+ *
+ * The renderer picks its API address at module scope, before any async IPC
+ * could answer, so `info()` is too late. The main process puts the resolved
+ * config on the command line (see resolveConfig there) and this hands it
+ * across unchanged. A malformed or missing value yields null, and the web
+ * bundle then falls back to its build-time or built-in address exactly as it
+ * does in a browser.
+ */
+function posConfig() {
+  try {
+    const flag = '--pos-config='
+    const arg = process.argv.find((a) => a.startsWith(flag))
+    if (!arg) return null
+    const json = Buffer.from(arg.slice(flag.length), 'base64').toString('utf8')
+    const cfg = JSON.parse(json)
+    return cfg && typeof cfg === 'object' ? cfg : null
+  } catch {
+    return null
+  }
+}
+
 contextBridge.exposeInMainWorld('posDesktop', {
   /** Present only inside the desktop app, so the web build can feature-detect. */
   isDesktop: true,
+
+  /** Resolved backend address. Read synchronously by src/lib/runtimeConfig.js. */
+  config: posConfig(),
 
   info:              () => ipcRenderer.invoke('pos:info'),
 

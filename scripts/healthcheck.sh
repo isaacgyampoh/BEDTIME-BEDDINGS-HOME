@@ -25,7 +25,7 @@ note "== the database behind them =="
 # The exact failure of 26 Oct: the hostname stopped resolving. An unauthenticated
 # request to a healthy PostgREST answers 401, which is a fine sign of life; a
 # dead project gives 000, because nothing was ever reached.
-SB=$(curl -s -o /dev/null -w '%{http_code}' --max-time 25 "https://wqkgfvmvuljzexhevlnp.supabase.co/rest/v1/")
+SB=$(curl -s -o /dev/null -w '%{http_code}' --max-time 25 "https://api.bedtimehome.com/rest/v1/")
 case "$SB" in
   000) bad "the Supabase project did not answer at all — this is what a deleted or unreachable project looks like" ;;
   401|200) good "the project is answering (HTTP $SB)" ;;
@@ -46,7 +46,7 @@ else
     bad "no API key in the bundle — the build may be broken"
   else
     range=$(curl -s -D - -o /dev/null --max-time 30 \
-      "https://wqkgfvmvuljzexhevlnp.supabase.co/rest/v1/products?select=id" \
+      "https://api.bedtimehome.com/rest/v1/products?select=id" \
       -H "apikey: $key" -H "Authorization: Bearer $key" \
       -H "Prefer: count=exact" -H "Range: 0-0" | tr -d '\r' | grep -i '^content-range:' | awk '{print $2}')
     n=${range#*/}
@@ -65,7 +65,7 @@ note "== can a customer actually see a photo? =="
 # transform endpoint stopped being enabled for this project and every image URL
 # was rewritten to it. The pages still returned 200 throughout. So ask for a
 # real product photo the way a browser does, and check an image comes back.
-img=$(curl -s --max-time 30 "https://wqkgfvmvuljzexhevlnp.supabase.co/rest/v1/products?select=image&image=like.*product-images*&limit=1" \
+img=$(curl -s --max-time 30 "https://api.bedtimehome.com/rest/v1/products?select=image&image=like.*product-images*&limit=1" \
       -H "apikey: ${key:-}" -H "Authorization: Bearer ${key:-}" | sed -n 's/.*"image":"\([^"]*\)".*/\1/p')
 if [ -z "$img" ]; then
   bad "could not find a product photo to test"

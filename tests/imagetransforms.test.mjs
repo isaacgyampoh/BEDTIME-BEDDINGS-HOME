@@ -81,7 +81,13 @@ t.ok('the shop front flag defaults off',
 {
   const { thumb } = await import('../src/lib/utils.js')
   const orig = 'https://x.supabase.co/storage/v1/object/public/product-images/products/1.jpg'
-  t.eq('the admin serves the original photo', thumb(orig, 600), orig)
-  t.eq('whatever width is asked for', thumb(orig, 1600), orig)
+  // The built-in image host is now the Worker: the project these URLs name
+  // was retired and no longer resolves, so 'served unchanged' would mean
+  // served from nothing. What these cases are really about is unchanged --
+  // no paid /render/image/ transform is ever requested -- only the host.
+  const viaWorker = `https://bedtime-images.nanagyams99.workers.dev/img/products/1.jpg`
+  t.eq('the admin serves the original photo, via the Worker', thumb(orig, 600), viaWorker)
+  t.eq('whatever width is asked for', thumb(orig, 1600), viaWorker)
+  t.ok('and never through the paid transform endpoint', !thumb(orig, 600).includes('/render/image/'))
   t.eq('and an empty url stays empty', thumb('', 600), '')
 }

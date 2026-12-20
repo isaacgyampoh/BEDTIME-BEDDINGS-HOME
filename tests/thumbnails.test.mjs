@@ -10,7 +10,12 @@ const STORED = 'https://wqkgfvmvuljzexhevlnp.supabase.co/storage/v1/object/publi
 // in both apps was rewritten to that endpoint, so every photo failed. The shop
 // front survived on an <img onError> that re-fetched the original; the admin
 // had no fallback and showed blank squares.
-t.eq('a stored photo is served from where it actually is', thumb(STORED, 88), STORED)
+// The stored URL still names the retired project -- that is deliberate, the
+// rows are never rewritten -- but it is resolved to the Worker on the way to
+// the <img> tag. Asserting it comes back unchanged would assert that a photo
+// is fetched from a hostname that no longer resolves.
+t.ok('a stored photo is served from the Worker, not the retired project',
+  thumb(STORED, 88).startsWith('https://bedtime-images.nanagyams99.workers.dev/img/'))
 t.ok('and never through the transform endpoint', !thumb(STORED, 500).includes('/render/image/'))
 t.ok('whatever width is asked for', !thumb(STORED, 1400).includes('/render/image/'))
 t.ok('including no width at all', !thumb(STORED).includes('/render/image/'))

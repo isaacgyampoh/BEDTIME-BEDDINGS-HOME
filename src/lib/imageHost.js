@@ -17,7 +17,14 @@
  *   VITE_IMAGE_HOST=https://…    serve the same file from the R2 Worker
  */
 
-const HOST = String(import.meta.env?.VITE_IMAGE_HOST || '').replace(/\/+$/, '')
+// Resolved at runtime alongside the API address, so an installed desktop can
+// be repointed without a new installer. The build-time value still wins for
+// the web deploys; what changed is that there is now a layer above it and a
+// LIVE default beneath it, instead of a default that addressed a project
+// which no longer exists.
+import { IMAGE_HOST } from './runtimeConfig.js'
+
+const HOST = String(IMAGE_HOST || '').replace(/\/+$/, '')
 
 /** The storage path inside the bucket, or null if this is not a bucket URL. */
 export function storagePath(url, bucket = 'product-images') {

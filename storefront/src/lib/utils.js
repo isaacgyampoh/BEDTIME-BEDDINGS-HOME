@@ -6,7 +6,11 @@ export const money = v => 'GHS ' + Number(v || 0).toFixed(2)
 // pickup). Flip to true + point EDGE_URL at the new project to enable MoMo.
 export const PAYMENTS_ENABLED = true
 // Same env override as the client, so one setting repoints the whole shop.
-export const EDGE_URL = `${import.meta.env?.VITE_SUPABASE_URL || 'https://wqkgfvmvuljzexhevlnp.supabase.co'}/functions/v1/super-service`
+// The default is the LIVE backend. It used to be the hosted Supabase project,
+// which was retired on 25 November 2026 and whose hostname no longer resolves --
+// a fallback that silently pointed at nothing. Deploys set these explicitly;
+// the default only matters when one does not.
+export const EDGE_URL = `${import.meta.env?.VITE_SUPABASE_URL || 'https://api.bedtimehome.com'}/functions/v1/super-service`
 const TRANSFORMS_ON = String(import.meta.env?.VITE_IMAGE_TRANSFORMS || '') === 'on'
 
 export const thumb = (url, w = 600) => {

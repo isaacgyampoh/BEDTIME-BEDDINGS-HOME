@@ -10,6 +10,7 @@ const t = suite('Moving the photos to R2 is a flag, not a migration')
  * would mean another. So the stored URL never changes and the host is chosen
  * on the way to the <img> tag.
  */
+const W = 'https://bedtime-images.nanagyams99.workers.dev'
 const SB = 'https://wqkgfvmvuljzexhevlnp.supabase.co/storage/v1/object/public/product-images/products/1786368656294-dab7i2.jpg'
 
 t.eq('the storage path is read out of a stored URL',
@@ -23,14 +24,25 @@ t.eq('nor an empty value', storagePath(''), null)
 t.eq('nor null', storagePath(null), null)
 t.eq('a different bucket is not matched', storagePath(SB.replace('product-images', 'other-bucket')), null)
 
-// With no host configured — which is how it ships — nothing changes at all.
-t.eq('with no host set the stored URL is served unchanged', imageUrl(SB), SB)
+// THE DEFAULT CHANGED, DELIBERATELY.
+//
+// These used to assert that with nothing configured the stored URL is served
+// unchanged -- i.e. straight from the hosted Supabase project. That project
+// was retired on 25 November 2026 and its hostname now returns NXDOMAIN, so
+// "unchanged" means "fetch from nothing". A desktop build, which is given no
+// environment at all, is exactly the case that hit it.
+//
+// The built-in default is therefore the Worker. Turning the rewrite OFF is
+// still possible and still tested below -- it just has to be asked for
+// explicitly now, instead of being what you get by saying nothing.
+t.eq('with nothing configured the photo comes from the Worker',
+  imageUrl(SB), `${W}/img/products/1786368656294-dab7i2.jpg`)
 t.eq('an empty value stays empty', imageUrl(''), '')
 t.eq('null becomes empty, not the string "null"', imageUrl(null), '')
 t.eq('a Cloudinary URL is untouched',
   imageUrl('https://res.cloudinary.com/x/image/upload/v1/a.jpg'),
   'https://res.cloudinary.com/x/image/upload/v1/a.jpg')
-t.eq('and the host reports itself as supabase', imageHostName(), 'supabase')
+t.eq('and the host reports itself as the Worker', imageHostName(), W)
 
 // The rewrite itself, exercised directly: the module reads the flag once at
 // load, so this checks the mapping rather than re-importing with an env set.

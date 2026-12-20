@@ -42,6 +42,37 @@ jobs:
         # over file://, where Vite's default absolute /assets/... paths resolve
         # to the drive root and the window comes up blank.
         run: npm run build:desktop
+        # This step used to pass NO VITE_* variables, so every installer ever
+        # published compiled in the source fallbacks -- the hosted Supabase
+        # project that was retired on 25 November 2026. Tills built that way
+        # pointed at a hostname that no longer resolves, and could not be
+        # repointed without a new installer. Both halves now come from repo
+        # variables, with the live values also defaulted in
+        # src/lib/runtimeConfig.js so a build still lands correctly if a
+        # variable is ever missing.
+        #
+        # These are public values: the anon key ships in every browser bundle
+        # and the row policies, not its secrecy, protect the data. They are
+        # `vars`, not `secrets`, so a build log shows what was used.
+        env:
+          VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ vars.VITE_SUPABASE_ANON_KEY }}
+          VITE_IMAGE_HOST: ${{ vars.VITE_IMAGE_HOST }}
+
+      # A build that reaches a retired backend must never be published again.
+      - name: Bundle must not reference a retired backend
+        shell: bash
+        run: |
+          set -e
+          if grep -rl 'wqkgfvmvuljzexhevlnp' dist/ 2>/dev/null; then
+            echo "::error::dist/ still references the retired Supabase project"
+            exit 1
+          fi
+          if ! grep -rq 'api\.bedtimehome\.com' dist/assets/*.js; then
+            echo "::error::dist/ does not reference the live API; check VITE_SUPABASE_URL"
+            exit 1
+          fi
+          echo "bundle points at the live backend"
 
       # The installed app loads index.html from disk. An absolute /assets/...
       # path resolves to the drive root there, so nothing loads and the window
