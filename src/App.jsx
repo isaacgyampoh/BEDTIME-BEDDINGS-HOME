@@ -3,6 +3,7 @@ import { Toaster } from 'react-hot-toast'
 import { getSupabase, callFunction, restoreStaffSession } from './lib/supabase'
 import { PAYMENTS_ENABLED } from './lib/utils'
 import { shouldLoad } from './lib/loadGate'
+import { startSync } from './lib/syncEngine'
 import { useStore, setAuthFailureHandler } from './hooks/useStore'
 import { usePosMode } from './hooks/usePosMode'
 import { useCustomerDisplayBroadcast, broadcastDisplay } from './hooks/useCustomerDisplay'
@@ -283,6 +284,23 @@ export default function App() {
       loadedForRef.current = id
     }
   }, [restoring, user, loadAll])
+
+  // Keep the catalogue current while the till is open.
+  //
+  // A desktop runs in kiosk mode for days: without this it never learns that
+  // a price moved, a promotion started or a product was disabled, because
+  // loadAll() only runs at startup and on sign-in. The web POS looked fine
+  // only because people reload it -- the same gap, hidden by habit.
+  //
+  // It asks rather than listening: this database has no working
+  // postgres_changes (see supabase/pending/057 and 058), and asking is also
+  // what works for a till that was asleep or offline when the change
+  // happened. One poll is ~155 bytes, and the catalogue itself is refetched
+  // only for the resources whose revision actually moved.
+  useEffect(() => {
+    if (restoring) return
+    return startSync(() => ({ sb: getSupabase(), store: useStore.getState() }))
+  }, [restoring])
 
   // Tell the service-worker bootstrap in index.html when it must not swap the
   // worker. Activating a waiting worker reloads the page, and doing that with

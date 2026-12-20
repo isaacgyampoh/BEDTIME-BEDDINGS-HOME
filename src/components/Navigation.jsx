@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from 'react'
+import SyncStatus from './SyncStatus'
 import { useStore } from '../hooks/useStore'
 import { LogoMark } from './Logo'
 import { ECOMMERCE_ENABLED } from '../lib/utils'
@@ -240,8 +241,12 @@ export default function Navigation({ onOpenCart }) {
 
     {/* Mobile Header */}
     <header className="flex md:hidden fixed top-0 left-0 right-0 h-14 safe-top glass px-4 items-center gap-2 z-[100] border-b border-stone-200/30">
-      <div className="flex items-center gap-2 font-heading text-base font-bold tracking-tight flex-1">
-        <LogoMark size={28} rounded={7} /><span className="font-heading text-[15px] font-semibold tracking-tight">BEDTIME BEDDINGS & HOME</span>
+      <div className="flex items-center gap-2 font-heading text-base font-bold tracking-tight flex-1 min-w-0">
+        <LogoMark size={28} rounded={7} />
+        <span className="flex flex-col min-w-0">
+          <span className="font-heading text-[15px] font-semibold tracking-tight truncate">BEDTIME BEDDINGS &amp; HOME</span>
+          <SyncStatus />
+        </span>
       </div>
       <button onClick={() => setMobileOpen(true)} className="w-9 h-9 rounded-xl bg-gray-900 flex items-center justify-center text-white">
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M3 12h18M3 6h18M3 18h18"/></svg>
@@ -293,6 +298,7 @@ export default function Navigation({ onOpenCart }) {
         </div>
       </div>
       <div className="p-3 safe-bottom space-y-2 border-t border-stone-100">
+        <div className="px-1 pb-1"><SyncStatus /></div>
         {ECOMMERCE_ENABLED && isAdmin && <button onClick={toggleShop} disabled={!shopSettingLoaded} className="w-full py-3 bg-stone-100 rounded-xl text-sm font-semibold flex items-center justify-between px-4 disabled:opacity-50">
           <span className="flex items-center gap-2"><I d="M3 9l1-5h16l1 5M4 9v10a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1V9M3 9h18" /> Online Shop {shopOpen ? 'Open' : 'Closed'}</span>
           <span className={`relative w-10 h-6 rounded-full transition-colors flex-shrink-0 ${shopOpen ? 'bg-[#16181d]' : 'bg-stone-300'}`}>
