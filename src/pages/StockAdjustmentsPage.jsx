@@ -1,15 +1,23 @@
-import { useState } from 'react'
+import { useState, useMemo } from 'react'
 import { useStore } from '../hooks/useStore'
 import { getSupabase } from '../lib/supabase'
 import { fmtDateTime, money } from '../lib/utils'
 import Modal from '../components/Modal'
 import toast from 'react-hot-toast'
 import { askConfirm } from '../components/PromptDialog'
+import { currentBranchId, ownedBy } from '../lib/branchScope'
 
 const REASONS = ['Damaged', 'Broken', 'Missing', 'Expired', 'Theft', 'Returned to Supplier', 'Other']
 
 export default function StockAdjustmentsPage() {
-  const { stockAdjustments, products, user, refreshStockAdjustments, refreshProducts, setLoading } = useStore()
+  const { stockAdjustments, products: allProducts, user, refreshStockAdjustments, refreshProducts, setLoading , branches, tillBranchId } = useStore()
+  // Stock belongs to a branch. A Ho product is its own row with its own
+  // quantity, so counting, adjusting or restocking here must never reach into
+  // another branch's shelves. A branch with no products of its own has nothing
+  // to count, which is a valid answer and not an empty screen to apologise for.
+  const branchId = currentBranchId(tillBranchId, branches)
+  const products = useMemo(() => ownedBy(allProducts, branchId), [allProducts, branchId])
+
   const [modal, setModal] = useState(false)
   const [search, setSearch] = useState('')
   const [form, setForm] = useState({ productId: '', qty: '', reason: 'Damaged', notes: '' })

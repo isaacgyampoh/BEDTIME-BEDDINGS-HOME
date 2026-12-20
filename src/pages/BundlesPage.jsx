@@ -1,13 +1,21 @@
-import { useState } from 'react'
+import { useState, useMemo } from 'react'
 import { useStore } from '../hooks/useStore'
 import { getSupabase } from '../lib/supabase'
 import { money, num } from '../lib/utils'
 import Modal from '../components/Modal'
 import toast from 'react-hot-toast'
 import { adminDelete } from '../lib/adminActions'
+import { currentBranchId, ownedBy } from '../lib/branchScope'
 
 export default function BundlesPage() {
-  const { bundles, products, refreshBundles, setLoading } = useStore()
+  const { bundles, products: allProducts, refreshBundles, setLoading , branches, tillBranchId } = useStore()
+  // Stock belongs to a branch. A Ho product is its own row with its own
+  // quantity, so counting, adjusting or restocking here must never reach into
+  // another branch's shelves. A branch with no products of its own has nothing
+  // to count, which is a valid answer and not an empty screen to apologise for.
+  const branchId = currentBranchId(tillBranchId, branches)
+  const products = useMemo(() => ownedBy(allProducts, branchId), [allProducts, branchId])
+
   const [modal, setModal] = useState(false)
   const [form, setForm] = useState({ id: '', name: '', price: '', items: [] })
 

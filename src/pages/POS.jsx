@@ -5,6 +5,7 @@ import { useStore } from '../hooks/useStore'
 import { money, num, thumb } from '../lib/utils'
 import { promoPriceMap, nextPromoBoundary } from '../lib/promoScope'
 import { branchIsOpen, branchState, BRANCH_STATE_LABEL, nextBranchBoundary } from '../lib/branchLifecycle'
+import { currentBranchId, ownedBy, sellableBundles } from '../lib/branchScope'
 import toast from 'react-hot-toast'
 
 const ProductCard = memo(({ item, price, hasPromo, onAdd }) => {
@@ -33,12 +34,28 @@ const ProductCard = memo(({ item, price, hasPromo, onAdd }) => {
 })
 
 export default function POS() {
-  const { products, bundles, promos, promoScopes, branches, tillBranchId, setTillBranch, mode, setMode, selectedCat, setCat, addToCart, loadError, loadAll } = useStore()
+  const { products, bundles, promos, promoScopes, branches, tillBranchId, setTillBranch, mode, setMode, selectedCat, setCat, addToCart, loadError, loadAll, setPage, isAdmin } = useStore()
   const [query, setQuery] = useState('')
   const touchPOS = usePosMode()
   const [kbOpen, setKbOpen] = useState(false)
 
-  const categories = useMemo(() => ['all', ...new Set(products.filter(p => p.category).map(p => p.category))], [products])
+  // THE TILL'S OWN CATALOGUE.
+  //
+  // A product belongs to one branch and carries that branch's stock, so this
+  // till sells what its branch owns and nothing else. A branch with no
+  // products of its own sells nothing, and the grid says so -- there is no
+  // rule anywhere that substitutes the main branch's catalogue for an empty
+  // one, and an empty branch is a valid state, not a fault to paper over.
+  const sellingFrom = useMemo(
+    () => currentBranchId(tillBranchId, branches), [tillBranchId, branches])
+  const branchProducts = useMemo(
+    () => ownedBy(products, sellingFrom), [products, sellingFrom])
+  // A bundle the branch cannot fully stock is a promise the counter cannot
+  // keep, so it is not offered here either.
+  const branchBundles = useMemo(
+    () => sellableBundles(bundles, branchProducts), [bundles, branchProducts])
+
+  const categories = useMemo(() => ['all', ...new Set(branchProducts.filter(p => p.category).map(p => p.category))], [branchProducts])
 
   // Re-evaluated at every promotion boundary, so a till left open through a
   // promotion's start or end stops showing a price the server will refuse.
@@ -102,14 +119,14 @@ export default function POS() {
 
   const filtered = useMemo(() => {
     const q = query.toLowerCase()
-    if (mode === 'bundle') return bundles.filter(b => b.active && (!q || b.name.toLowerCase().includes(q)))
-    return products.filter(p => (!q || p.name.toLowerCase().includes(q)) && (selectedCat === 'all' || p.category === selectedCat))
-  }, [products, bundles, mode, query, selectedCat])
+    if (mode === 'bundle') return branchBundles.filter(b => b.active && (!q || b.name.toLowerCase().includes(q)))
+    return branchProducts.filter(p => (!q || p.name.toLowerCase().includes(q)) && (selectedCat === 'all' || p.category === selectedCat))
+  }, [branchProducts, branchBundles, mode, query, selectedCat])
 
   const doAdd = (item) => {
     if (tillClosed) { toast.error(`${setBranch?.name} is not trading. Reopen it under Branches, or switch this till.`); return }
     if (mode === 'bundle') {
-      let cost = 0; for (const bi of item.products) { const p = products.find(x => x.id === bi.productId); if (p) cost += p.costPrice * num(bi.qty) }
+      let cost = 0; for (const bi of item.products) { const p = branchProducts.find(x => x.id === bi.productId); if (p) cost += p.costPrice * num(bi.qty) }
       if (addToCart({ bundleId: item.id, name: item.name, price: item.bundlePrice, costPrice: cost, isBundle: true, bundleItems: item.products })) toast.success('Added')
     } else {
       if (item.quantity === 0) return
@@ -128,7 +145,7 @@ export default function POS() {
     setQuery(v)
     const t = v.trim()
     if (t.length > 3) {
-      const exact = products.find(p => (p.name || '').toLowerCase() === t.toLowerCase())
+      const exact = branchProducts.find(p => (p.name || '').toLowerCase() === t.toLowerCase())
       if (exact && searchAdd(exact)) setQuery('')
     }
   }
@@ -265,6 +282,24 @@ export default function POS() {
               <div className="text-[15px] font-bold text-gray-900 mb-1">{loadError}</div>
               <div className="text-[13px] text-gray-600 mb-4">Products could not be loaded, so nothing can be sold yet.</div>
               <button onClick={() => loadAll()} className="h-12 px-6 bg-[#16181d] text-white rounded text-sm font-bold">Try again</button>
+            </div>
+          : branchProducts.length === 0
+          ? <div className="col-span-full py-20 text-center">
+              {/* A branch with nothing of its own. Not an error, not a search
+                  that missed -- this counter has no catalogue yet, and the
+                  way out of it is adding one, so the way out is on screen. */}
+              <div className="text-[15px] font-bold text-gray-900 mb-1">
+                No products in {tillBranch?.display_name || tillBranch?.name || 'this branch'} yet
+              </div>
+              <div className="text-[13px] text-gray-600 mb-4">
+                Add products from Products to start selling from this branch.
+              </div>
+              {isAdmin && (
+                <button onClick={() => setPage('products')}
+                  className="h-12 px-6 bg-[#16181d] text-white rounded text-sm font-bold">
+                  Add product
+                </button>
+              )}
             </div>
           : <div className="col-span-full py-20 text-center text-stone-500 text-sm">No products found</div>)}
         {filtered.map((item) => {

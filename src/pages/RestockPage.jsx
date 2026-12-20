@@ -3,9 +3,17 @@ import { useStore } from '../hooks/useStore'
 import { getSupabase } from '../lib/supabase'
 import { money, num } from '../lib/utils'
 import toast from 'react-hot-toast'
+import { currentBranchId, ownedBy } from '../lib/branchScope'
 
 export default function RestockPage() {
-  const { products, refreshProducts, user } = useStore()
+  const { products: allProducts, refreshProducts, user , branches, tillBranchId } = useStore()
+  // Stock belongs to a branch. A Ho product is its own row with its own
+  // quantity, so counting, adjusting or restocking here must never reach into
+  // another branch's shelves. A branch with no products of its own has nothing
+  // to count, which is a valid answer and not an empty screen to apologise for.
+  const branchId = currentBranchId(tillBranchId, branches)
+  const products = useMemo(() => ownedBy(allProducts, branchId), [allProducts, branchId])
+
   const [query, setQuery] = useState('')
   const [cart, setCart] = useState([]) // { productId, name, currentQty, addQty, costPrice }
   const [saving, setSaving] = useState(false)

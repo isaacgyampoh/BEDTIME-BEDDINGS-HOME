@@ -1,12 +1,20 @@
-import { useState } from 'react'
+import { useState, useMemo } from 'react'
 import { useStore } from '../hooks/useStore'
 import { getSupabase } from '../lib/supabase'
 import { askPin, askConfirm } from '../components/PromptDialog'
 import { money, fmtDate } from '../lib/utils'
 import toast from 'react-hot-toast'
+import { currentBranchId } from '../lib/branchScope'
 
 export default function Receipts({ onPrintReceipt }) {
-  const { sales, isAdmin, refreshSales, refreshProducts, setLoading } = useStore()
+  const { sales: allSales, isAdmin, refreshSales, refreshProducts, setLoading, branches, tillBranchId } = useStore()
+
+  // Receipts for the branch being worked in. A sale carries the branch it was
+  // rung up at, so this is the real thing and not a label change.
+  const branchId = currentBranchId(tillBranchId, branches)
+  const sales = useMemo(
+    () => (branches.length > 1 ? allSales.filter(s => s.branchId === branchId) : allSales),
+    [allSales, branches, branchId])
   const [query, setQuery] = useState('')
 
   /**

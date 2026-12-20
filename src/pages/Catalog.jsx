@@ -2,6 +2,8 @@ import { useState, useEffect, useMemo } from 'react'
 import { getSupabase } from '../lib/supabase'
 import { SHOP, thumb as sharedThumb } from '../lib/utils'
 import { promoPriceMap } from '../lib/promoScope'
+import { useStore } from '../hooks/useStore'
+import { currentBranchId } from '../lib/branchScope'
 
 const money = v => 'GHS ' + Number(v || 0).toFixed(2)
 
@@ -23,6 +25,8 @@ const thumb = (url, w = 500) => sharedThumb(url, w)
 const WA = '233245315581'
 
 export default function Catalog() {
+  const { branches, tillBranchId } = useStore()
+  const branchId = currentBranchId(tillBranchId, branches)
   const [products, setProducts] = useState([])
   const [promoMap, setPromoMap] = useState({})
   const [loading, setLoading] = useState(true)
@@ -34,19 +38,30 @@ export default function Catalog() {
   const [toast, setToast] = useState('')
   const [faq, setFaq] = useState(null)
 
-  useEffect(() => { load(); loadPromos() }, [])
+  // Reload when the branch changes, or the page keeps showing the branch it
+  // was first opened on.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { load(); loadPromos() }, [branchId])
   useEffect(() => { if (!products.length) return; const m = window.location.hash.match(/\/catalog\/(.+)$/); if (m) { const p = products.find(x => x.id === m[1]); if (p) setView(p) } }, [products])
 
   const open = p => { setView(p); window.location.hash = `/catalog/${p.id}` }
   const close = () => { setView(null); window.location.hash = '/catalog' }
   const share = p => { const l = `${window.location.origin}/#/catalog/${p.id}`; navigator.share ? navigator.share({ title: p.name, url: l }).catch(() => {}) : (navigator.clipboard?.writeText(l), setToast('Link copied')) }
 
+  // The catalogue of the branch being worked in, and the cache is keyed by it
+  // -- a shared cache key would have served Ho the main branch's products from
+  // sessionStorage for five minutes, which is the same bug one layer up.
   const load = async () => {
-    const cached = sessionStorage.getItem('cat_p'), ct = sessionStorage.getItem('cat_t')
+    if (!branchId) return
+    const KEY = 'cat_p:' + branchId, AT = 'cat_t:' + branchId
+    const cached = sessionStorage.getItem(KEY), ct = sessionStorage.getItem(AT)
     if (cached && ct && Date.now() - Number(ct) < 300000) { setProducts(JSON.parse(cached)); setLoading(false); return }
-    const sb = getSupabase(); const { data } = await sb.from('products').select('id,name,category,price,wholesale_price,wholesale_min_qty,quantity,image').order('name')
+    const sb = getSupabase()
+    const { data } = await sb.from('products')
+      .select('id,name,category,price,wholesale_price,wholesale_min_qty,quantity,image,branch_id')
+      .eq('branch_id', branchId).order('name')
     const items = (data || []).filter(p => p.quantity > 0); setProducts(items); setLoading(false)
-    try { sessionStorage.setItem('cat_p', JSON.stringify(items)); sessionStorage.setItem('cat_t', String(Date.now())) } catch {}
+    try { sessionStorage.setItem(KEY, JSON.stringify(items)); sessionStorage.setItem(AT, String(Date.now())) } catch {}
   }
   // The shared catalogue is not a branch, so it shows the DEFAULT branch's
   // prices: a link sent to anyone must not quote a Ho-only price to a customer

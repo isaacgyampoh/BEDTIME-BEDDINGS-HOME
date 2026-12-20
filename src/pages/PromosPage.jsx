@@ -21,22 +21,21 @@ function Thumb({ src }) {
 }
 
 export default function PromosPage() {
-  const { promos, bundles, products, refreshPromos, refreshBundles, setLoading, branches, tillBranchId } = useStore()
+  const { promos, bundles, products, refreshPromos, refreshBundles, setLoading, branches, tillBranchId, promoScopes, refreshPromoScopes } = useStore()
   // promo_id -> [branch_id]. Absent or empty means every branch.
-  const [scopes, setScopes] = useState({})
+  // Which branches each promotion is narrowed to. This page used to keep its
+  // OWN copy, loaded by its own query, while the store held the same map for
+  // the till and the catalogue -- two sources of truth for the one question
+  // "where does this promotion run", free to disagree. The store's is the one
+  // that decides prices, so the store's is the one this screen shows.
+  const scopes = promoScopes
   // The list starts on the branch the switcher is set to, so "switch to Ho,
   // open Promotions" shows Ho's promotions. "All" stays one tap away.
   const [branchFilter, setBranchFilter] = useState(() => tillBranchId || 'all')
   useEffect(() => { setBranchFilter(tillBranchId || 'all') }, [tillBranchId])
   const [statusFilter, setStatusFilter] = useState('all')
 
-  const loadScopes = useCallback(async () => {
-    const sb = getSupabase(); if (!sb) return
-    const { data } = await sb.from('promo_branches').select('promo_id,branch_id')
-    const m = {}
-    for (const r of data || []) (m[r.promo_id] ||= []).push(r.branch_id)
-    setScopes(m)
-  }, [])
+  const loadScopes = refreshPromoScopes
   useEffect(() => { loadScopes() }, [loadScopes])
   const [tab, setTab] = useState('promos')
   // Promo state
