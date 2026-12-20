@@ -334,7 +334,12 @@ export default function App() {
 
   useEffect(() => {
     supabase.from('products').select('id,name,category,description,price,wholesale_price,wholesale_min_qty,quantity,image,created_at').order('created_at', { ascending: false }).then(({ data }) => {
-      setProducts((data || []).filter(p => p.quantity > 0))
+      // In stock AND priced. A product whose price has never been set would
+      // otherwise sit on the shop front at GHS 0.00 and be genuinely
+      // orderable -- "4m Single Curtains Rod (black)" did, with twelve in
+      // stock. The database refuses such an order outright; this keeps the
+      // customer from ever being shown it and told no at the last step.
+      setProducts((data || []).filter(p => p.quantity > 0 && Number(p.price) > 0))
       setLoading(false)
     })
     supabase.from('bundles').select('id,name,bundle_price,products,active').eq('active', true).then(({ data }) => {

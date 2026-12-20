@@ -114,12 +114,13 @@ export default function POS() {
     } else {
       if (item.quantity === 0) return
       const price = getPrice(item)
+      if (!(price > 0)) { toast.error(`${item.name} has no price yet. Set it under Products first.`); return }
       if (addToCart({ productId: item.id, name: item.name, price, costPrice: item.costPrice, image: item.image, originalPrice: item.price, isPromo: !!promos4Branch[item.id] })) toast.success('Added')
       else toast.error('Out of stock')
     }
   }
 
-  const searchAdd = (p) => { if (tillClosed) { toast.error(`${setBranch?.name} is not trading.`); return false } if (!p || p.quantity === 0) return false; const pr = getPrice(p); if (addToCart({ productId: p.id, name: p.name, price: pr, costPrice: p.costPrice, image: p.image, originalPrice: p.price, isPromo: !!promos4Branch[p.id] })) { toast.success(p.name); return true } return false }
+  const searchAdd = (p) => { if (tillClosed) { toast.error(`${setBranch?.name} is not trading.`); return false } if (!p || p.quantity === 0) return false; const pr = getPrice(p); if (!(pr > 0)) { toast.error(`${p.name} has no price yet. Set it under Products first.`); return false } if (addToCart({ productId: p.id, name: p.name, price: pr, costPrice: p.costPrice, image: p.image, originalPrice: p.price, isPromo: !!promos4Branch[p.id] })) { toast.success(p.name); return true } return false }
 
   // Typing (scanner or on-screen keyboard) auto-adds on an exact name match,
   // matching the previous behaviour of the raw input.
