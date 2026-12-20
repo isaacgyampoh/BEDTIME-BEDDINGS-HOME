@@ -19,7 +19,10 @@ function Figure({ of }) {
 }
 
 export default function WhatsAppOrders({ onPrintReceipt }) {
-  const { waOrders, waFilter, setWAFilter, refreshWAOrders, user, setLoading, loadAll, beginTx, endTx, counts, refreshCounts} = useStore()
+  const { waOrders, waFilter, setWAFilter, refreshWAOrders, user, setLoading, loadAll, beginTx, endTx, counts, refreshCounts, branches } = useStore()
+  // Which origin to show. Separate from the status filter so a packer can ask
+  // "Ho orders awaiting payment" rather than having to choose one or the other.
+  const [branchFilter, setBranchFilter] = useState('all')
   const [search, setSearch] = useState('')
 
   // Auto-reconcile: check recent pending orders against NaloPay and confirm any
@@ -57,7 +60,8 @@ export default function WhatsAppOrders({ onPrintReceipt }) {
   const awaiting = figure(counts.awaiting, waOrders.filter(isAwaitingPayment).length)
   const awaitingCount = awaiting.value ?? 0
 
-  const filtered = waFilter === 'all' ? waOrders : waOrders.filter(o => statusIs(o.status, [waFilter]))
+  const byStatus = waFilter === 'all' ? waOrders : waOrders.filter(o => statusIs(o.status, [waFilter]))
+  const filtered = branchFilter === 'all' ? byStatus : byStatus.filter(o => o.branchId === branchFilter)
   const bySource = srcFilter === 'all' ? filtered
     : srcFilter === 'needs-address' ? filtered.filter(o => o.source === 'whatsapp' && !o.address)
     : srcFilter === 'awaiting-payment' ? filtered.filter(isAwaitingPayment)
@@ -287,6 +291,23 @@ export default function WhatsAppOrders({ onPrintReceipt }) {
       {/* Search + Filters */}
       <input className="w-full h-10 px-4 bg-white rounded-xl text-sm placeholder:text-stone-300 border border-gray-100 focus:outline-none focus:ring-2 focus:ring-gray-400/30 mb-4" placeholder="Search by name, phone, or order #..." value={search} onChange={e => setSearch(e.target.value)} />
 
+      {/* Origin filter. Hidden entirely while the shop has one branch: a
+          control with a single choice is just clutter on a till. */}
+      {branches.filter(b => b.active).length > 1 && (
+        <div className="flex gap-1.5 mb-3 overflow-x-auto scrollbar-hide">
+          <button onClick={() => setBranchFilter('all')}
+            className={`h-8 px-4 rounded-full text-xs font-semibold whitespace-nowrap transition ${branchFilter === 'all' ? 'bg-gray-900 text-white' : 'bg-white text-stone-400'}`}>
+            All branches
+          </button>
+          {branches.filter(b => b.active).map(b => (
+            <button key={b.id} onClick={() => setBranchFilter(b.id)}
+              className={`h-8 px-4 rounded-full text-xs font-semibold whitespace-nowrap transition ${branchFilter === b.id ? 'bg-gray-900 text-white' : 'bg-white text-stone-400'}`}>
+              {b.display_name || b.name}
+            </button>
+          ))}
+        </div>
+      )}
+
       <div className="flex gap-1.5 mb-3 overflow-x-auto scrollbar-hide">
         {['Pending', 'Paid', 'Completed', 'Cancelled', 'all'].map(f => (
           <button key={f} onClick={() => setWAFilter(f)}
@@ -330,6 +351,15 @@ export default function WhatsAppOrders({ onPrintReceipt }) {
                     {order.source === 'web' && <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-blue-50 text-blue-600">WEB</span>}
                     {order.source === 'whatsapp' && <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-[#0e7c86]/10 text-[#0e7c86]">WHATSAPP</span>}
                     {order.source === 'walkin' && <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-stone-100 text-stone-500">WALK-IN</span>}
+                    {/* Origin, shown only when it is NOT the default branch.
+                        Tagging every Accra order "ACCRA" would put a badge on
+                        almost every row and teach people to stop reading them;
+                        the ones that need noticing are the ones that differ. */}
+                    {(() => {
+                      const b = branches.find(x => x.id === order.branchId)
+                      if (!b || b.is_default) return null
+                      return <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-gray-900 text-white">{b.code}</span>
+                    })()}
                     {order.source === 'whatsapp' && !order.detailsFilled && !order.address && <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-amber-50 text-amber-600">NO ADDRESS</span>}
                   </div>
                   <div className="text-xs text-stone-400 mt-0.5">{order.orderNo} · {fmtDateTime(order.date)}</div>

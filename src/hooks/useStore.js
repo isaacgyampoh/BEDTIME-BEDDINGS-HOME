@@ -21,11 +21,11 @@ function applyWholesale(cart, products) {
   })
 }
 const mapBundle = b => ({ id: b.id, name: b.name, products: typeof b.products === 'string' ? JSON.parse(b.products) : (b.products || []), bundlePrice: num(b.bundle_price), active: b.active })
-const mapSale = s => ({ id: s.id, receiptNo: s.receipt_no, date: s.date, items: typeof s.items === 'string' ? JSON.parse(s.items) : (s.items || []), subtotal: num(s.subtotal), discount: num(s.discount), total: num(s.total), profit: num(s.profit), payment: s.payment, splitCash: num(s.split_cash), splitMomo: num(s.split_momo), customer: s.customer || 'Walk-in', type: s.type || 'Retail', cashier: s.cashier || '', voided: s.voided })
+const mapSale = s => ({ id: s.id, receiptNo: s.receipt_no, date: s.date, items: typeof s.items === 'string' ? JSON.parse(s.items) : (s.items || []), subtotal: num(s.subtotal), discount: num(s.discount), total: num(s.total), profit: num(s.profit), payment: s.payment, splitCash: num(s.split_cash), splitMomo: num(s.split_momo), customer: s.customer || 'Walk-in', type: s.type || 'Retail', cashier: s.cashier || '', voided: s.voided, branchId: s.branch_id || null })
 const mapStaff = s => ({ id: s.id, name: s.name, role: s.role, active: s.active })
 const mapExpense = e => ({ id: e.id, date: e.date, category: e.category, description: e.description, amount: num(e.amount) })
 const mapCustomer = c => ({ id: c.id, phone: c.phone, visitCount: num(c.visit_count), totalSpent: num(c.total_spent), lastVisit: c.last_visit })
-const mapWAOrder = o => ({ id: o.id, orderNo: o.order_no, date: o.date, customerName: o.customer_name, customerPhone: o.customer_phone, items: typeof o.items === 'string' ? JSON.parse(o.items) : (o.items || []), subtotal: num(o.subtotal), deliveryFee: num(o.delivery_fee), total: num(o.total), address: o.address, notes: o.notes, status: o.status, paystackRef: o.paystack_ref, paidAt: o.paid_at, processedBy: o.processed_by, processedAt: o.processed_at, ussdCode: o.ussd_code, trackingNo: o.tracking_no || '', deliveryStatus: o.delivery_status || '', deliveryGuy: o.delivery_guy || '', deliveredAt: o.delivered_at, deliveryNotes: o.delivery_notes || '', source: o.source || (String(o.order_no||'').startsWith('WEB-') ? 'web' : String(o.order_no||'').startsWith('WA-') ? 'whatsapp' : 'walkin'), detailsFilled: !!o.details_filled, saleReceiptNo: o.sale_receipt_no || null })
+const mapWAOrder = o => ({ id: o.id, orderNo: o.order_no, date: o.date, customerName: o.customer_name, customerPhone: o.customer_phone, items: typeof o.items === 'string' ? JSON.parse(o.items) : (o.items || []), subtotal: num(o.subtotal), deliveryFee: num(o.delivery_fee), total: num(o.total), address: o.address, notes: o.notes, status: o.status, paystackRef: o.paystack_ref, paidAt: o.paid_at, processedBy: o.processed_by, processedAt: o.processed_at, ussdCode: o.ussd_code, trackingNo: o.tracking_no || '', deliveryStatus: o.delivery_status || '', deliveryGuy: o.delivery_guy || '', deliveredAt: o.delivered_at, deliveryNotes: o.delivery_notes || '', source: o.source || (String(o.order_no||'').startsWith('WEB-') ? 'web' : String(o.order_no||'').startsWith('WA-') ? 'whatsapp' : 'walkin'), detailsFilled: !!o.details_filled, saleReceiptNo: o.sale_receipt_no || null, branchId: o.branch_id || null })
 const mapRefund = r => ({ id: r.id, refundNo: r.refund_no, date: r.date, originalReceiptNo: r.original_receipt_no, items: typeof r.items === 'string' ? JSON.parse(r.items) : (r.items || []), refundAmount: num(r.refund_amount), reason: r.reason, processedBy: r.processed_by, customer: r.customer, status: r.status })
 const mapPromo = p => ({ id: p.id, name: p.name, startDate: p.start_date, endDate: p.end_date, items: typeof p.items === 'string' ? JSON.parse(p.items) : (p.items || []), active: p.active })
 const mapInvoice = i => ({ id: i.id, invoiceId: i.invoice_id, date: i.date, supplier: i.supplier, amount: num(i.amount), notes: i.notes, image: i.image || '' })
@@ -123,6 +123,16 @@ export const isTruncated = (table) => truncatedTables.has(table)
 export const useStore = create((set, get) => ({
   // Set when a data load fails because the session is gone. The UI shows a
   // banner instead of an empty till, which is the whole point.
+  // The sales branches, so the till can label an order and filter by origin.
+  // Read-only here: management of them lives in the admin screens.
+  branches: [],
+  refreshBranches: async () => {
+    const sb = getSupabase(); if (!sb) return
+    const { data } = await sb.from('branches')
+      .select('id,code,name,display_name,slug,active,is_default').order('sort_order')
+    if (Array.isArray(data)) set({ branches: data })
+  },
+
   authExpired: false,
   setAuthExpired: v => set({ authExpired: !!v }),
   // Set when a cashier is signed in to the UI but this browser holds no API
@@ -304,11 +314,12 @@ export const useStore = create((set, get) => ({
     failedTables.delete('products')
     try {
       // PHASE 1: Only what POS needs immediately
-      const [prodData, staffData, bunData, promoData] = await Promise.all([
+      const [prodData, staffData, bunData, promoData, branchRes] = await Promise.all([
         q(sb, 'products', { select: 'id,name,category,cost_price,price,wholesale_price,wholesale_min_qty,quantity,image,group_tag,description', order: 'name', asc: true }),
         q(sb, 'staff_safe', { select: 'id,name,role,active' }),
         q(sb, 'bundles', { select: 'id,name,products,bundle_price,active' }),
         qAll(sb, 'promos', { select: 'id,name,start_date,end_date,items,active', order: 'created_at' }),
+        sb.from('branches').select('id,code,name,display_name,slug,active,is_default').order('sort_order'),
       ])
 
       // Products are the one list the till cannot work without. An empty list
@@ -329,6 +340,10 @@ export const useStore = create((set, get) => ({
         staff: staffData.map(mapStaff),
         bundles: bunData.map(mapBundle),
         promos: promoData.map(mapPromo),
+        // A failed branch read must not stop the till opening: an order
+        // without a label still packs, and the server stamped the origin
+        // regardless of whether this list arrived.
+        branches: Array.isArray(branchRes?.data) ? branchRes.data : [],
         loading: false,
       })
 
@@ -346,10 +361,10 @@ export const useStore = create((set, get) => ({
     const sb = getSupabase(); if (!sb) return
     try {
       const [saleData, expData, custData, waData, refData, invData, stData, adjData] = await Promise.all([
-        qAll(sb, 'sales', { select: 'id,receipt_no,date,items,subtotal,discount,total,profit,payment,split_cash,split_momo,customer,type,cashier,voided', order: 'date' }),
+        qAll(sb, 'sales', { select: 'id,receipt_no,date,items,subtotal,discount,total,profit,payment,split_cash,split_momo,customer,type,cashier,voided,branch_id', order: 'date' }),
         qAll(sb, 'expenses', { select: 'id,date,category,description,amount', order: 'date' }),
         qAll(sb, 'customers', { select: 'id,phone,visit_count,total_spent,last_visit', order: 'total_spent' }),
-        qAll(sb, 'whatsapp_orders', { select: 'id,order_no,date,customer_name,customer_phone,items,subtotal,delivery_fee,total,status,ussd_code,paystack_ref,address,notes,paid_at,source,details_filled,tracking_no,delivery_status,delivery_guy,sale_receipt_no', order: 'date' }),
+        qAll(sb, 'whatsapp_orders', { select: 'id,order_no,date,customer_name,customer_phone,items,subtotal,delivery_fee,total,status,ussd_code,paystack_ref,address,notes,paid_at,source,details_filled,tracking_no,delivery_status,delivery_guy,sale_receipt_no,branch_id', order: 'date' }),
         qAll(sb, 'refunds', { order: 'date' }),
         qAll(sb, 'invoices', { order: 'date' }),
         qAll(sb, 'stock_takes', { order: 'date' }),
@@ -374,8 +389,8 @@ export const useStore = create((set, get) => ({
   },
 
   refreshProducts: async () => { const sb = getSupabase(); if (!sb) return; const d = await q(sb, 'products', { order: 'name', asc: true }); set({ products: d.map(mapProduct) }) },
-  refreshSales: async () => { const sb = getSupabase(); if (!sb) return; const d = await qAll(sb, 'sales', { select: 'id,receipt_no,date,items,subtotal,discount,total,profit,payment,split_cash,split_momo,customer,type,cashier,voided', order: 'date' }); set({ sales: d.map(mapSale) }) },
-  refreshWAOrders: async () => { const sb = getSupabase(); if (!sb) return; const d = await qAll(sb, 'whatsapp_orders', { select: 'id,order_no,date,customer_name,customer_phone,items,subtotal,delivery_fee,total,status,ussd_code,paystack_ref,address,notes,paid_at,source,details_filled,tracking_no,delivery_status,delivery_guy,sale_receipt_no', order: 'date' }); set({ waOrders: d.map(mapWAOrder) }) },
+  refreshSales: async () => { const sb = getSupabase(); if (!sb) return; const d = await qAll(sb, 'sales', { select: 'id,receipt_no,date,items,subtotal,discount,total,profit,payment,split_cash,split_momo,customer,type,cashier,voided,branch_id', order: 'date' }); set({ sales: d.map(mapSale) }) },
+  refreshWAOrders: async () => { const sb = getSupabase(); if (!sb) return; const d = await qAll(sb, 'whatsapp_orders', { select: 'id,order_no,date,customer_name,customer_phone,items,subtotal,delivery_fee,total,status,ussd_code,paystack_ref,address,notes,paid_at,source,details_filled,tracking_no,delivery_status,delivery_guy,sale_receipt_no,branch_id', order: 'date' }); set({ waOrders: d.map(mapWAOrder) }) },
   refreshStaff: async () => { const sb = getSupabase(); if (!sb) return; const d = await q(sb, 'staff_safe', { select: 'id,name,role,active' }); set({ staff: d.map(mapStaff) }) },
   refreshBundles: async () => { const sb = getSupabase(); if (!sb) return; const d = await q(sb, 'bundles'); set({ bundles: d.map(mapBundle) }) },
   refreshExpenses: async () => { const sb = getSupabase(); if (!sb) return; const d = await qAll(sb, 'expenses', { select: 'id,date,category,description,amount', order: 'date' }); set({ expenses: d.map(mapExpense) }) },

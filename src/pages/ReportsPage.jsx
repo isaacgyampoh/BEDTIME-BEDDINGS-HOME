@@ -29,7 +29,7 @@ const Kpi = ({ label, value, sub, accent }) => (
 )
 
 export default function ReportsPage() {
-  const { sales, expenses, refunds } = useStore()
+  const { sales, expenses, refunds, branches, waOrders } = useStore()
   const [tab, setTab] = useState('today')
 
   const t = today(), ws = weekStartDate(), ms = monthStart()
@@ -48,6 +48,33 @@ export default function ReportsPage() {
   }
 
   const fSales = filterSales(sales.filter(s => !s.voided))
+
+  // Per-branch performance. Consolidated totals above are untouched -- this
+  // is a breakdown of the same figures, not a second set of books, which is
+  // the whole point of one catalogue and one stock pool.
+  //
+  // Inventory is deliberately absent: stock is central, and showing it per
+  // branch would imply Ho holds its own, which is exactly the impression the
+  // business does not want.
+  const byBranch = (() => {
+    if (!Array.isArray(branches) || branches.length < 2) return []
+    return branches.filter(b => b.active).map(b => {
+      const mine = fSales.filter(x => x.branchId === b.id)
+      const revenue = mine.reduce((a, x) => a + num(x.total), 0)
+      const units = mine.reduce((a, x) => a + (x.items || []).reduce((n, it) => n + num(it.qty), 0), 0)
+      const orders = (waOrders || []).filter(o => o.branchId === b.id).length
+      return {
+        id: b.id,
+        name: b.display_name || b.name,
+        code: b.code,
+        sales: mine.length,
+        revenue,
+        units,
+        orders,
+        aov: mine.length ? revenue / mine.length : 0,
+      }
+    })
+  })()
   const fExpenses = filterByDate(expenses, e => isoDate(e.date))
   const fRefunds = filterByDate(refunds, r => isoDate(r.date))
 
@@ -231,6 +258,32 @@ export default function ReportsPage() {
       </div>
 
       <div className="grid md:grid-cols-2 gap-5 mb-5">
+        {/* Branch performance. Rendered only when there is more than one
+            branch, so a single-branch shop sees the report it always had. */}
+        {byBranch.length > 1 && (
+          <Section title="By Branch">
+            <div className="space-y-2.5">
+              {byBranch.map(b => (
+                <div key={b.id} className="flex items-center gap-3">
+                  <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-gray-900 text-white flex-shrink-0">{b.code}</span>
+                  <div className="flex-1 min-w-0">
+                    <div className="flex justify-between items-baseline gap-2 min-w-0">
+                      <span className="text-sm font-semibold text-gray-700 truncate min-w-0">{b.name}</span>
+                      <span className="text-sm font-bold text-gray-900 whitespace-nowrap shrink-0">{money(b.revenue)}</span>
+                    </div>
+                    <div className="text-[11px] text-gray-400 mt-0.5">
+                      {b.sales} sale{b.sales === 1 ? '' : 's'} · {b.orders} order{b.orders === 1 ? '' : 's'} · {b.units} item{b.units === 1 ? '' : 's'} · avg {money(b.aov)}
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+            <p className="text-[11px] text-gray-400 mt-3 pt-3 border-t border-gray-100">
+              Stock is central: both branches sell from one inventory, so there is no per-branch stock figure.
+            </p>
+          </Section>
+        )}
+
         {/* Top Selling Products */}
         <Section title="Top Selling Products">
           {topProducts.length === 0 ? <p className="text-gray-400 text-sm text-center py-4">No sales data</p> : (
