@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, useRef, useCallback } from 'react'
-import { pickBranch, readStoredBranch, storeBranch, branchLabel } from './lib/branch'
+import { pickBranch, readStoredBranch, storeBranch } from './lib/branch'
 import { supabase, rpcOrNull } from './lib/supabase'
 import { priceCart } from './lib/pricing'
 import { buildPromoMap, discountPct, promoHeading as headingFor, promoEndsAt as endsAtFor, promoFirst, orderPromoFirst, promoSavings, promoIds } from './lib/promo'
@@ -142,6 +142,11 @@ export default function App() {
   // active. Nothing here affects a price.
   const [branches, setBranches] = useState([])
   const [branchSlug, setBranchSlug] = useState(null)
+  const [branchPicker, setBranchPicker] = useState(false)
+  const [cartRepriced, setCartRepriced] = useState(false)
+  // True only on a first visit with no campaign in the URL: the one moment
+  // it is worth asking. A campaign link has already answered the question.
+  const [needsFirstChoice, setNeedsFirstChoice] = useState(false)
   useEffect(() => {
     let gone = false
     ;(async () => {
@@ -153,14 +158,37 @@ export default function App() {
       if (gone || !Array.isArray(data) || !data.length) return
       setBranches(data)
       const def = data.find(b => b.is_default)
+      const remembered = readStoredBranch()
       const chosen = pickBranch(window.location, data.map(b => b.slug),
-                                def?.slug || data[0].slug, readStoredBranch())
+                                def?.slug || data[0].slug, remembered)
       setBranchSlug(chosen)
       storeBranch(chosen)
+      // Ask only when nothing has decided for them: no campaign link, no
+      // earlier visit, and more than one place to shop from. Anyone arriving
+      // through /ho has already said where they are shopping.
+      const fromLink = pickBranch(window.location, data.map(b => b.slug), '', null)
+      if (!remembered && !fromLink && data.length > 1) setNeedsFirstChoice(true)
     })()
     return () => { gone = true }
   }, [])
   const branch = branches.find(b => b.slug === branchSlug) || null
+
+  /**
+   * Change where the customer is shopping from.
+   *
+   * Only the slug is set here. Everything that depends on it -- which
+   * promotions apply, what each cart line costs -- is recomputed by the
+   * branch-scoped loader above, from scratch. That is deliberate: patching
+   * prices in place is how a Ho promotion survives a move to Accra.
+   */
+  const chooseBranch = (slug) => {
+    setBranchPicker(false)
+    setNeedsFirstChoice(false)
+    if (!slug || slug === branchSlug) return
+    setCartRepriced(false)
+    setBranchSlug(slug)
+    storeBranch(slug)
+  }
   const [submitting, setSubmitting] = useState(false)
   const [orderResult, setOrderResult] = useState(null)
   const [retrying, setRetrying] = useState(false)
@@ -269,22 +297,63 @@ export default function App() {
       setProducts((data || []).filter(p => p.quantity > 0))
       setLoading(false)
     })
-    supabase.from('promos').select('*').eq('active', true).then(({ data, error }) => {
-      if (error) { console.error('Promo load error:', error.message); return }
-      if (!data?.length) return
-      // Same rule as the till and the admin promo screen: plain date strings,
-      // and the end date COUNTS. The site used `new Date(end_date) < now`, so a
-      // promo stopped showing at midnight ON its last day while the shop was
-      // still selling it at the counter. Ghana keeps UTC+0 all year, so the
-      // ISO date is already the local trading day.
-      promoRows.current = data
-      const { map, active } = buildPromoMap(data)
-      setPromoMap(map); setPromos(active)
-    })
     supabase.from('bundles').select('id,name,bundle_price,products,active').eq('active', true).then(({ data }) => {
       if (data?.length) setBundles(data.map(b => ({ ...b, products: typeof b.products === 'string' ? JSON.parse(b.products) : b.products || [] })))
     })
   }, [])
+
+  // Promotions for THIS branch.
+  //
+  // Scope lives in promo_branches, where NO rows means every branch -- so a
+  // promotion written before branches existed still applies everywhere. The
+  // date window is still evaluated on the client so the countdowns keep
+  // working; what the branch decides is which promotions are in the running
+  // at all.
+  //
+  // This reruns on every branch change, which is what makes switching safe:
+  // the map is rebuilt from scratch rather than patched, so a Ho price cannot
+  // survive a move to Accra.
+  useEffect(() => {
+    if (!branch?.id) return
+    let gone = false
+    ;(async () => {
+      const [{ data: rows, error }, { data: scope }] = await Promise.all([
+        supabase.from('promos').select('*').eq('active', true),
+        supabase.from('promo_branches').select('promo_id,branch_id'),
+      ])
+      if (gone) return
+      if (error) { console.error('Promo load error:', error.message); return }
+      const scoped = new Map()
+      for (const r of scope || []) {
+        if (!scoped.has(r.promo_id)) scoped.set(r.promo_id, new Set())
+        scoped.get(r.promo_id).add(r.branch_id)
+      }
+      const mine = (rows || []).filter(r => {
+        const only = scoped.get(r.id)
+        return !only || only.has(branch.id)
+      })
+      promoRows.current = mine
+      const { map, active } = buildPromoMap(mine)
+      setPromoMap(map); setPromos(active)
+      // Re-price anything already in the cart against the branch now in
+      // effect. Never patch: a line whose promotion does not apply here goes
+      // back to the product's own price.
+      setCart(prev => {
+        if (!prev.length) return prev
+        let changed = false
+        const next = prev.map(l => {
+          const prod = products.find(x => x.id === l.id)
+          if (!prod) return l
+          const want = map[l.id] ? Number(map[l.id].price) : Number(prod.price)
+          if (Number(l.price) !== want) { changed = true; return { ...l, price: want } }
+          return l
+        })
+        if (changed) setCartRepriced(true)
+        return changed ? next : prev
+      })
+    })()
+    return () => { gone = true }
+  }, [branch?.id, products])
 
   useEffect(() => {
     const handle = () => { const h = window.location.hash.slice(1); if (h.startsWith('/product/')) { const p = products.find(x => x.id === h.replace('/product/','')); if (p) { setSel(p); setPage('product') } } else if (h === '/shop/offers') { setCat(OFFERS); setPage('shop') } else if (h === '/shop') setPage('shop'); else if (h === '/cart') setPage('cart'); else if (h === '/track') setPage('track'); else if (h === '/checkout') setPage('checkout'); else if (h === '/success') { /* stay on success */ } else setPage('home') }
@@ -568,18 +637,56 @@ export default function App() {
       {toast && <div className="fixed top-16 left-1/2 -translate-x-1/2 bg-gray-900 text-white px-5 py-2 rounded-full text-sm font-medium z-[100] shadow-lg" style={{ animation: 'fadeIn 0.2s ease' }}>{toast}</div>}
 
       {/* NAV */}
-      {/* One line above the nav when, and only when, the customer arrived
-          through a campaign. The default branch says nothing at all: telling
-          an Accra customer they are "shopping from Accra" would make one shop
-          look like two. It is a quiet strip, not a second brand. */}
-      {branchLabel(branch, branch?.is_default) && (
-        <div className="bg-zinc-900 text-white text-[11px] tracking-wide">
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 py-1.5 flex items-center gap-2">
-            <span className="inline-block w-1.5 h-1.5 rounded-full bg-white/70 flex-shrink-0" aria-hidden="true" />
-            <span>{branchLabel(branch, branch?.is_default)}</span>
+      {/* Choosing where to shop.
+          One sheet serves both jobs -- the first visit and a later change --
+          because they are the same question and deserve the same answer. It
+          is a centred card rather than a full-screen step: picking a city
+          should not feel like signing up. */}
+      {(branchPicker || needsFirstChoice) && branches.length > 1 && (
+        <div className="fixed inset-0 z-[200] flex items-end sm:items-center justify-center">
+          <div
+            className="absolute inset-0 bg-zinc-900/40"
+            onClick={() => { if (!needsFirstChoice) setBranchPicker(false) }}
+            aria-hidden="true"
+          />
+          <div className="relative w-full sm:w-[380px] bg-white rounded-t-2xl sm:rounded-2xl p-5 shadow-xl">
+            <h2 className="text-base font-bold text-zinc-900">
+              {needsFirstChoice ? 'Where are you shopping from?' : 'Shop location'}
+            </h2>
+            <p className="text-xs text-zinc-500 mt-1 mb-4">
+              Same shop, same stock — prices and offers can differ by location.
+            </p>
+            <div className="space-y-2">
+              {branches.map(b => {
+                const on = b.slug === branchSlug
+                return (
+                  <button key={b.id} onClick={() => chooseBranch(b.slug)}
+                    className={`w-full flex items-center gap-3 p-3.5 rounded-xl border text-left transition ${
+                      on ? 'border-zinc-900 bg-zinc-50' : 'border-zinc-200 hover:border-zinc-400'}`}>
+                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                      strokeWidth="1.9" className={`shrink-0 ${on ? 'text-zinc-900' : 'text-zinc-400'}`}>
+                      <path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 1 1 16 0Z" /><circle cx="12" cy="10" r="3" />
+                    </svg>
+                    <span className="flex-1 min-w-0">
+                      <span className="block text-sm font-semibold text-zinc-900 truncate">{b.display_name || b.name}</span>
+                      {b.region && <span className="block text-[11px] text-zinc-400 truncate">{b.region}</span>}
+                    </span>
+                    {on && (
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                        strokeWidth="3" className="text-zinc-900 shrink-0"><path d="M20 6 9 17l-5-5" /></svg>
+                    )}
+                  </button>
+                )
+              })}
+            </div>
+            {!needsFirstChoice && (
+              <button onClick={() => setBranchPicker(false)}
+                className="w-full mt-3 h-11 text-xs font-semibold text-zinc-500 hover:text-zinc-800">Close</button>
+            )}
           </div>
         </div>
       )}
+
       <nav className="sticky top-0 z-50 bg-white border-b border-zinc-200">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between">
           <button onClick={() => go('home', '/')} className="font-bold text-[15px] tracking-[0.12em] text-zinc-900 shrink-0 uppercase" style={{ fontFamily: 'var(--font-body)' }}>Bedtime<span className="text-zinc-400"> Beddings & Home</span></button>
@@ -587,12 +694,47 @@ export default function App() {
             {[['Home','home','/'],['Shop','shop','/shop'],['Track','track','/track']].map(([l,p,h]) => <button key={p} onClick={() => go(p,h)} className={`text-xs font-semibold transition ${page === p ? 'text-black' : 'text-zinc-400 hover:text-zinc-600'}`}>{l}</button>)}
           </div>
           <div className="flex items-center gap-1">
+            {/* Shop location. Part of the header's own action row rather than
+                a banner above it: it is a choice the customer makes, not an
+                alert. The name is hidden on the narrowest phones so it never
+                crowds search, cart and the menu -- the pin alone still reads
+                as "where am I shopping", and the sheet shows the full name. */}
+            {branches.length > 1 && (
+              <button onClick={() => setBranchPicker(true)}
+                aria-label={`Shop location: ${branch?.name || 'choose'}`}
+                className="flex items-center gap-1.5 h-10 px-2.5 rounded-full text-zinc-500 hover:text-zinc-900 hover:bg-zinc-50 transition">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" className="shrink-0">
+                  <path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 1 1 16 0Z" /><circle cx="12" cy="10" r="3" />
+                </svg>
+                <span className="hidden sm:inline text-xs font-semibold whitespace-nowrap">{branch?.name || 'Location'}</span>
+                <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" className="shrink-0 opacity-50">
+                  <path d="m6 9 6 6 6-6" />
+                </svg>
+              </button>
+            )}
             <button onClick={() => { setShowSearch(!showSearch); if (page !== 'shop') go('shop','/shop') }} className="w-10 h-10 flex items-center justify-center rounded-full text-zinc-400 hover:text-black hover:bg-zinc-50 transition">{I.search}</button>
             <button onClick={() => go('cart','/cart')} className="relative w-10 h-10 flex items-center justify-center rounded-full text-zinc-400 hover:text-black hover:bg-zinc-50 transition"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8"><circle cx="9" cy="21" r="1"/><circle cx="20" cy="21" r="1"/><path d="M1 1h4l2.68 13.39a2 2 0 002 1.61h9.72a2 2 0 002-1.61L23 6H6"/></svg>{cc > 0 && <span className="absolute top-0.5 right-0.5 min-w-[16px] h-4 bg-black text-white text-[8px] font-bold rounded-full flex items-center justify-center px-1">{cc}</span>}</button>
           </div>
         </div>
         {showSearch && <div className="px-4 sm:px-6 pb-3 max-w-7xl mx-auto"><input autoFocus className="w-full h-11 px-4 bg-zinc-50 rounded-xl text-sm focus:outline-none border border-zinc-200 focus:border-black transition" placeholder="What are you looking for?" value={search} onChange={e => setSearch(e.target.value)} /></div>}
       </nav>
+
+      {/* Said once, after a switch actually changed a figure. Silence would
+          be worse than a line: the customer saw one total and is about to be
+          charged another. */}
+      {cartRepriced && (
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 pt-3">
+          <div className="flex items-start gap-2.5 rounded-xl border border-zinc-200 bg-zinc-50 px-3.5 py-2.5">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"
+              className="text-zinc-500 shrink-0 mt-0.5"><circle cx="12" cy="12" r="10" /><path d="M12 16v-4M12 8h.01" /></svg>
+            <p className="text-xs text-zinc-600 flex-1">
+              Your cart has been updated for <span className="font-semibold text-zinc-900">{branch?.display_name || branch?.name}</span> pricing.
+            </p>
+            <button onClick={() => setCartRepriced(false)}
+              className="text-[11px] font-semibold text-zinc-400 hover:text-zinc-700 shrink-0">Dismiss</button>
+          </div>
+        </div>
+      )}
 
       <main className="flex-1 w-full">
       {/* ═══ HOME ═══ */}
