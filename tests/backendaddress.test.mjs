@@ -1,5 +1,6 @@
 import { readFileSync, readdirSync, statSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, relative, sep } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { suite } from './harness.mjs'
 
 const t = suite('No shipping code can point a till at a retired backend')
@@ -27,7 +28,11 @@ const t = suite('No shipping code can point a till at a retired backend')
 const RETIRED = ['wqkgfvmvuljzexhevlnp.supabase.co']
 const LIVE_API = 'https://api.bedtimehome.com'
 
-const root = new URL('..', import.meta.url).pathname
+// fileURLToPath, not new URL().pathname: on Windows the latter yields
+// '/C:/...', which no fs call can open. Every other test here already
+// does it this way; these two did not, and the Windows release runner is
+// where that showed up.
+const root = join(fileURLToPath(new URL('.', import.meta.url)), '..')
 
 function sourceFiles(dir) {
   const out = []
@@ -52,7 +57,7 @@ const MIGRATION_LISTS = new Set([
 const offenders = []
 for (const dir of ['src', 'storefront/src', 'desktop']) {
   for (const file of sourceFiles(join(root, dir))) {
-    const rel = file.replace(root, '')
+    const rel = relative(root, file).split(sep).join('/')
     const text = readFileSync(file, 'utf8')
     for (const host of RETIRED) {
       if (!text.includes(host)) continue

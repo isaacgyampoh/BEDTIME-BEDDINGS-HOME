@@ -1,5 +1,6 @@
 import { readFileSync, readdirSync, statSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, relative, sep } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { suite } from './harness.mjs'
 
 const t = suite('Every numeric spacing class used in the markup actually exists')
@@ -25,7 +26,9 @@ const DEFAULT_SPACING = new Set([
   '44', '48', '52', '56', '60', '64', '72', '80', '96',
 ])
 
-const root = new URL('..', import.meta.url).pathname
+// fileURLToPath, not new URL().pathname: the latter gives '/C:/...' on
+// Windows, where the release build runs.
+const root = join(fileURLToPath(new URL('.', import.meta.url)), '..')
 
 function declaredSpacing() {
   const cfg = readFileSync(join(root, 'tailwind.config.js'), 'utf8')
@@ -57,7 +60,7 @@ for (const file of jsxFiles(join(root, 'src'))) {
     if (allowed.has(value)) continue
     const key = `${prefix}-${value}`
     if (!missing.has(key)) missing.set(key, new Set())
-    missing.get(key).add(file.replace(root, ''))
+    missing.get(key).add(relative(root, file).split(sep).join('/'))
   }
 }
 
