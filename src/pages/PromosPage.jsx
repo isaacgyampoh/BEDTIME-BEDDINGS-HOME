@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react'
+import { useState, useMemo, useEffect, useCallback } from 'react'
 import { useStore } from '../hooks/useStore'
 import { getSupabase } from '../lib/supabase'
 import { money, num, fmtDate, today } from '../lib/utils'
@@ -6,6 +6,7 @@ import Modal from '../components/Modal'
 import toast from 'react-hot-toast'
 import { adminDelete } from '../lib/adminActions'
 import { matchProducts, toItem, applyPercent, applyFixed, validate, summarise, groupProducts } from '../lib/promoBuilder'
+import { promoStatus, STATUS_LABEL, scopeLabel, promoSummary, validateScope, SCOPE_ALL, SCOPE_SELECTED } from '../lib/promoScope'
 
 /** Matches shown at once. The shop has 652 products; the list is for picking
  *  from, not for reading, and "Add all" does not care how many are drawn. */
@@ -19,11 +20,24 @@ function Thumb({ src }) {
 }
 
 export default function PromosPage() {
-  const { promos, bundles, products, refreshPromos, refreshBundles, setLoading } = useStore()
+  const { promos, bundles, products, refreshPromos, refreshBundles, setLoading, branches } = useStore()
+  // promo_id -> [branch_id]. Absent or empty means every branch.
+  const [scopes, setScopes] = useState({})
+  const [branchFilter, setBranchFilter] = useState('all')
+  const [statusFilter, setStatusFilter] = useState('all')
+
+  const loadScopes = useCallback(async () => {
+    const sb = getSupabase(); if (!sb) return
+    const { data } = await sb.from('promo_branches').select('promo_id,branch_id')
+    const m = {}
+    for (const r of data || []) (m[r.promo_id] ||= []).push(r.branch_id)
+    setScopes(m)
+  }, [])
+  useEffect(() => { loadScopes() }, [loadScopes])
   const [tab, setTab] = useState('promos')
   // Promo state
   const [modal, setModal] = useState(false)
-  const [form, setForm] = useState({ id: '', name: '', startDate: '', endDate: '', items: [] })
+  const [form, setForm] = useState({ id: '', name: '', startDate: '', endDate: '', startTime: '', endTime: '', scope: '', branchIds: [], items: [] })
   // Bundle state
   const [bunModal, setBunModal] = useState(false)
   const [bunForm, setBunForm] = useState({ id: '', name: '', price: '', items: [] })
@@ -34,13 +48,39 @@ export default function PromosPage() {
   // Which promos have had their full item list opened.
   const [expanded, setExpanded] = useState(() => new Set())
 
-  const isActive = (p) => { const t = today(); return p.active && p.startDate <= t && p.endDate >= t }
-  const activeCount = promos.filter(isActive).length
+  const activeBranches = useMemo(() => branches.filter(b => b.active), [branches])
+  const formSummary = useMemo(
+    () => promoSummary({ ...form, itemCount: form.items.length, branches }),
+    [form, branches])
+  const activeCount = promos.filter(p => promoStatus(p) === 'live').length
+
+  // The list the manager actually sees. Branch filter: a promo counts as
+  // running in a branch when it is scoped to that branch, or scoped to all.
+  const visiblePromos = useMemo(() => promos.filter(p => {
+    if (statusFilter !== 'all' && promoStatus(p) !== statusFilter) return false
+    if (branchFilter === 'all') return true
+    const ids = scopes[p.id] || []
+    return ids.length === 0 || ids.includes(branchFilter)
+  }), [promos, scopes, branchFilter, statusFilter])
 
   // Promo functions
   const resetPicker = () => { setPick({ query: '', category: 'all' }); setBulk({ pct: '', price: '' }) }
-  const openNewPromo = () => { setForm({ id: '', name: '', startDate: today(), endDate: '', items: [] }); resetPicker(); setModal(true) }
-  const openEditPromo = (p) => { setForm({ id: p.id, name: p.name, startDate: p.startDate || '', endDate: p.endDate || '', items: [...p.items] }); resetPicker(); setModal(true) }
+  // scope starts EMPTY on a new promotion so the manager has to choose. A
+  // default of 'all' is how a Ho campaign quietly runs in Accra.
+  const openNewPromo = () => { setForm({ id: '', name: '', startDate: today(), endDate: '', startTime: '', endTime: '', scope: '', branchIds: [], items: [] }); resetPicker(); setModal(true) }
+  const openEditPromo = (p) => {
+    const ids = scopes[p.id] || []
+    setForm({
+      id: p.id, name: p.name,
+      startDate: p.startDate || '', endDate: p.endDate || '',
+      startTime: p.startsAt ? new Date(p.startsAt).toISOString().slice(11, 16) : '',
+      endTime: p.endsAt ? new Date(p.endsAt).toISOString().slice(11, 16) : '',
+      scope: ids.length ? SCOPE_SELECTED : SCOPE_ALL,
+      branchIds: ids,
+      items: [...p.items],
+    })
+    resetPicker(); setModal(true)
+  }
 
   // Which products the search is offering, and which of them are already in.
   const cats = useMemo(() => [...new Set(products.map(p => p.category).filter(Boolean))].sort(), [products])
@@ -85,11 +125,51 @@ export default function PromosPage() {
   const savePromo = async () => {
     const problems = validate(form)
     if (problems.length) { toast.error(problems[0]); return }
+    // Scope is required, never assumed. See src/lib/promoScope.js.
+    const scopeProblem = validateScope(form)
+    if (scopeProblem) { toast.error(scopeProblem); return }
+
     setLoading(true, 'Saving...'); const sb = getSupabase()
-    const data = { name: form.name.trim(), start_date: form.startDate, end_date: form.endDate, items: form.items.map(i => ({ productId: i.productId, name: i.name, originalPrice: num(i.originalPrice), promoPrice: num(i.promoPrice) })), active: true }
-    if (form.id) await sb.from('promos').update(data).eq('id', form.id); else await sb.from('promos').insert(data)
-    await refreshPromos(); setLoading(false); setModal(false); toast.success('Saved')
+
+    // A time is optional. When given it pins the exact instant the promotion
+    // starts or stops; without one the whole day counts, which is what the
+    // shop has always meant by a date. The database is UTC and Ghana is UTC+0
+    // all year, so the date and time typed here ARE Accra time.
+    const at = (d, t) => (d && t ? new Date(`${d}T${t}:00Z`).toISOString() : null)
+
+    const data = {
+      name: form.name.trim(),
+      start_date: form.startDate,
+      end_date: form.endDate,
+      starts_at: at(form.startDate, form.startTime),
+      ends_at: at(form.endDate, form.endTime),
+      items: form.items.map(i => ({ productId: i.productId, name: i.name, originalPrice: num(i.originalPrice), promoPrice: num(i.promoPrice) })),
+      active: true,
+    }
+
+    let id = form.id
+    if (id) {
+      const { error } = await sb.from('promos').update(data).eq('id', id)
+      if (error) { setLoading(false); toast.error(error.message); return }
+    } else {
+      const { data: ins, error } = await sb.from('promos').insert(data).select('id').single()
+      if (error) { setLoading(false); toast.error(error.message); return }
+      id = ins?.id
+    }
+
+    // Scope is rewritten wholesale rather than diffed: the rows are a set,
+    // and replacing a set is one less way to leave a stale branch attached.
+    if (id) {
+      await sb.from('promo_branches').delete().eq('promo_id', id)
+      if (form.scope === SCOPE_SELECTED && form.branchIds.length) {
+        await sb.from('promo_branches').insert(form.branchIds.map(b => ({ promo_id: id, branch_id: b })))
+      }
+    }
+
+    await Promise.all([refreshPromos(), loadScopes()])
+    setLoading(false); setModal(false); toast.success('Saved')
   }
+
   const togglePromo = async (id, active) => { const sb = getSupabase(); await sb.from('promos').update({ active: !active }).eq('id', id); refreshPromos() }
   const delPromo = async (p) => {
     if (!(await adminDelete('promos', p.id, p.name))) return
@@ -144,14 +224,48 @@ export default function PromosPage() {
       {/* Promos Tab */}
       {tab === 'promos' && (
         <div className="space-y-3">
+          {/* Branch and status filters. Hidden entirely while there is only
+              one branch, so a single-branch shop sees no extra furniture. */}
+          {promos.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2 pb-1">
+              {activeBranches.length > 1 && (
+                <div className="flex gap-1 bg-white rounded-xl p-1 border border-gray-100">
+                  <button onClick={() => setBranchFilter('all')} className={`h-8 px-3 rounded-lg text-xs font-semibold transition ${branchFilter === 'all' ? 'bg-gray-800 text-white' : 'text-stone-500'}`}>All</button>
+                  {activeBranches.map(b => (
+                    <button key={b.id} onClick={() => setBranchFilter(b.id)} className={`h-8 px-3 rounded-lg text-xs font-semibold transition ${branchFilter === b.id ? 'bg-gray-800 text-white' : 'text-stone-500'}`}>{b.name}</button>
+                  ))}
+                </div>
+              )}
+              <div className="flex gap-1 bg-white rounded-xl p-1 border border-gray-100">
+                {['all', 'live', 'scheduled', 'draft', 'ended'].map(s => (
+                  <button key={s} onClick={() => setStatusFilter(s)} className={`h-8 px-3 rounded-lg text-xs font-semibold transition ${statusFilter === s ? 'bg-gray-800 text-white' : 'text-stone-500'}`}>{s === 'all' ? 'Any status' : STATUS_LABEL[s]}</button>
+                ))}
+              </div>
+            </div>
+          )}
           {promos.length === 0 && <div className="text-center py-16 text-gray-300"><span className="text-xl opacity-15">—</span>No promotions</div>}
-          {promos.map(p => {
-            const active = isActive(p)
+          {promos.length > 0 && visiblePromos.length === 0 && <div className="text-center py-12 text-gray-400 text-sm">No promotions match these filters.</div>}
+          {visiblePromos.map(p => {
+            const status = promoStatus(p)
+            const active = status === 'live'
             return (
               <div key={p.id} className={`bg-white rounded-2xl p-5 border-l-4 ${active ? 'border-gray-500' : 'border-gray-300 opacity-60'}`}>
                 <div className="flex justify-between items-start flex-wrap gap-3 mb-3">
-                  <div><h3 className="font-bold">{p.name}</h3><p className="text-xs text-gray-400">{fmtDate(p.startDate)} → {fmtDate(p.endDate)}</p></div>
-                  <span className={`px-3 py-1 rounded-full text-xs font-bold ${active ? 'bg-gray-50 text-gray-700' : 'bg-gray-100 text-gray-500'}`}>{active ? 'Active' : 'Off'}</span>
+                  <div className="min-w-0">
+                    <h3 className="font-bold truncate">{p.name}</h3>
+                    <div className="flex items-center gap-2 flex-wrap mt-1">
+                      {/* Where it runs, without having to open it. */}
+                      <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-gray-900 text-white">
+                        {scopeLabel(scopes[p.id], branches)}
+                      </span>
+                      <span className="text-xs text-gray-400">{fmtDate(p.startDate)} → {fmtDate(p.endDate)}</span>
+                    </div>
+                  </div>
+                  <span className={`px-3 py-1 rounded-full text-xs font-bold ${
+                    status === 'live' ? 'bg-emerald-50 text-emerald-700'
+                    : status === 'scheduled' ? 'bg-blue-50 text-blue-700'
+                    : status === 'ended' ? 'bg-gray-100 text-gray-500'
+                    : 'bg-amber-50 text-amber-700'}`}>{STATUS_LABEL[status].toUpperCase()}</span>
                 </div>
                 {/* Forty colours of one bedsheet at one price is a single fact,
                     not forty rows that bury every other promotion below them. */}
@@ -207,13 +321,93 @@ export default function PromosPage() {
 
       {/* Promo Modal */}
       <Modal open={modal} wide onClose={() => setModal(false)} title={form.id ? 'Edit Promo' : 'New Promo'}
-        footer={<><button onClick={() => setModal(false)} className="h-11 px-5 border border-stone-300 rounded-xl text-sm font-semibold text-stone-600">Cancel</button><button onClick={savePromo} className="flex-1 h-11 bg-gray-700 text-white rounded-xl text-sm font-bold">Save</button></>}>
-        <div className="space-y-4">
-          <div className="grid md:grid-cols-[1fr_auto_auto] gap-3">
-            <input className="h-12 px-4 bg-gray-50 border border-gray-200 rounded-xl text-sm" value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} placeholder="Promo name" />
-            <div><label className="block text-[11px] font-semibold text-gray-500 mb-1">Start</label><input type="date" className="h-10 px-3 bg-gray-50 border border-gray-200 rounded-xl text-sm" value={form.startDate} onChange={e => setForm({ ...form, startDate: e.target.value })} /></div>
-            <div><label className="block text-[11px] font-semibold text-gray-500 mb-1">End</label><input type="date" className="h-10 px-3 bg-gray-50 border border-gray-200 rounded-xl text-sm" value={form.endDate} onChange={e => setForm({ ...form, endDate: e.target.value })} /></div>
+        footer={<>
+          {/* What is about to be saved, in one line. The question it answers
+              is "is this the promotion I meant?", and that is read in a glance
+              or not at all. */}
+          <div className="flex-1 min-w-0 mr-3 hidden sm:block">
+            <div className="text-xs font-bold text-gray-800 truncate">{formSummary.title}</div>
+            <div className="text-[11px] text-gray-500 truncate">{formSummary.detail}</div>
           </div>
+          <button onClick={() => setModal(false)} className="h-11 px-5 border border-stone-300 rounded-xl text-sm font-semibold text-stone-600">Cancel</button>
+          <button onClick={savePromo} className="h-11 px-8 bg-gray-700 text-white rounded-xl text-sm font-bold">Save</button>
+        </>}>
+        <div className="space-y-4">
+          <input className="w-full h-12 px-4 bg-gray-50 border border-gray-200 rounded-xl text-sm"
+            placeholder="Promotion name, e.g. Ho Monday Promo"
+            value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} />
+
+          {/* WHERE IT RUNS.
+              First field after the name, and required. Burying this is how a
+              Ho campaign ends up priced in Accra; a default would do the same
+              thing more quietly. */}
+          <div className="rounded-xl border-2 border-gray-200 p-4">
+            <label className="block text-sm font-bold text-gray-800 mb-1">Where should this promotion run?</label>
+            <p className="text-[11px] text-gray-400 mb-3">Stock is shared — this only changes who sees the price.</p>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              <button type="button"
+                onClick={() => setForm({ ...form, scope: SCOPE_ALL, branchIds: [] })}
+                className={`h-11 rounded-xl text-xs font-bold border-2 transition ${form.scope === SCOPE_ALL ? 'border-gray-900 bg-gray-900 text-white' : 'border-gray-200 text-gray-600'}`}>
+                All branches
+              </button>
+              {activeBranches.map(b => {
+                const only = form.scope === SCOPE_SELECTED && form.branchIds.length === 1 && form.branchIds[0] === b.id
+                return (
+                  <button key={b.id} type="button"
+                    onClick={() => setForm({ ...form, scope: SCOPE_SELECTED, branchIds: [b.id] })}
+                    className={`h-11 rounded-xl text-xs font-bold border-2 transition ${only ? 'border-gray-900 bg-gray-900 text-white' : 'border-gray-200 text-gray-600'}`}>
+                    {b.name} only
+                  </button>
+                )
+              })}
+              <button type="button"
+                onClick={() => setForm({ ...form, scope: SCOPE_SELECTED, branchIds: form.branchIds.length === 1 ? form.branchIds : [] })}
+                className={`h-11 rounded-xl text-xs font-bold border-2 transition ${form.scope === SCOPE_SELECTED && form.branchIds.length !== 1 ? 'border-gray-900 bg-gray-900 text-white' : 'border-gray-200 text-gray-600'}`}>
+                Selected
+              </button>
+            </div>
+            {form.scope === SCOPE_SELECTED && (
+              <div className="flex flex-wrap gap-2 mt-3 pt-3 border-t border-gray-100">
+                {activeBranches.map(b => {
+                  const on = form.branchIds.includes(b.id)
+                  return (
+                    <button key={b.id} type="button"
+                      onClick={() => setForm({ ...form, branchIds: on ? form.branchIds.filter(x => x !== b.id) : [...form.branchIds, b.id] })}
+                      className={`h-9 px-3.5 rounded-full text-xs font-semibold border transition ${on ? 'border-gray-900 bg-gray-100 text-gray-900' : 'border-gray-200 text-gray-500'}`}>
+                      {on ? '✓ ' : ''}{b.display_name || b.name}
+                    </button>
+                  )
+                })}
+              </div>
+            )}
+            {!form.scope && (
+              <p className="text-[11px] font-semibold text-amber-600 mt-3">Choose one before saving.</p>
+            )}
+          </div>
+
+          {/* WHEN. A time is optional; without one the whole day counts, which
+              is what a date has always meant here. */}
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-[11px] font-semibold text-gray-500 mb-1">Starts</label>
+              <div className="flex gap-2">
+                <input type="date" className="flex-1 h-11 px-3 bg-gray-50 border border-gray-200 rounded-xl text-sm"
+                  value={form.startDate} onChange={e => setForm({ ...form, startDate: e.target.value })} />
+                <input type="time" className="w-28 h-11 px-2 bg-gray-50 border border-gray-200 rounded-xl text-sm"
+                  value={form.startTime} onChange={e => setForm({ ...form, startTime: e.target.value })} />
+              </div>
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-gray-500 mb-1">Ends</label>
+              <div className="flex gap-2">
+                <input type="date" className="flex-1 h-11 px-3 bg-gray-50 border border-gray-200 rounded-xl text-sm"
+                  value={form.endDate} onChange={e => setForm({ ...form, endDate: e.target.value })} />
+                <input type="time" className="w-28 h-11 px-2 bg-gray-50 border border-gray-200 rounded-xl text-sm"
+                  value={form.endTime} onChange={e => setForm({ ...form, endTime: e.target.value })} />
+              </div>
+            </div>
+          </div>
+          <p className="text-[11px] text-gray-400 -mt-1">Times are Accra time. Leave a time blank to use the whole day.</p>
 
           <div className="grid md:grid-cols-2 gap-4">
             {/* ── Choose ─────────────────────────────────────────────────

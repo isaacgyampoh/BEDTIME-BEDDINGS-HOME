@@ -2,7 +2,7 @@ import { useState, useEffect, useMemo, useRef, useCallback } from 'react'
 import { pickBranch, readStoredBranch, storeBranch } from './lib/branch'
 import { supabase, rpcOrNull } from './lib/supabase'
 import { priceCart } from './lib/pricing'
-import { buildPromoMap, discountPct, promoHeading as headingFor, promoEndsAt as endsAtFor, promoFirst, orderPromoFirst, promoSavings, promoIds } from './lib/promo'
+import { buildPromoMap, discountPct, promoHeading as headingFor, promoEndsAt as endsAtFor, promoFirst, orderPromoFirst, promoSavings, promoIds, nextBoundary, boundaryDelay } from './lib/promo'
 import { money, thumb, SHOP, PAYMENTS_ENABLED, EDGE_URL } from './lib/utils'
 import { normalisePhone, phoneKey } from './lib/phone'
 
@@ -117,6 +117,9 @@ export default function App() {
   // The rows as they arrived. A promotion is only live between two dates, and
   // this page may still be open when it stops being so.
   const promoRows = useRef([])
+  // Bumped whenever the promo rows or the live map change, so the boundary
+  // timer below re-arms itself on the next start or end instant.
+  const [promoTick, setPromoTick] = useState(0)
   const [bundles, setBundles] = useState([])
   const [loading, setLoading] = useState(true)
   const [page, setPage] = useState('home')
@@ -335,6 +338,7 @@ export default function App() {
       promoRows.current = mine
       const { map, active } = buildPromoMap(mine)
       setPromoMap(map); setPromos(active)
+      setPromoTick(n => n + 1)
       // Re-price anything already in the cart against the branch now in
       // effect. Never patch: a line whose promotion does not apply here goes
       // back to the product's own price.
@@ -375,15 +379,42 @@ export default function App() {
   // this, a tab left open overnight went on showing yesterday's figures, and
   // public_order_create refused the order at the end with "prices have changed"
   // — right, and incomprehensible next to a label still saying 300.
-  const onPromoEnded = useCallback(() => {
+  //
+  // It reprices in BOTH directions, because a promotion starting is as real an
+  // event as one ending: a line sitting in the cart at 100 becomes 70 the
+  // moment its window opens, which is what the server will charge.
+  const revaluePromos = useCallback(() => {
     const { map, active } = buildPromoMap(promoRows.current)
     setPromoMap(map); setPromos(active)
-    setCart(prev => prev.map(l => {
-      const prod = products.find(x => x.id === l.id)
-      return prod && !map[l.id] ? { ...l, price: Number(prod.price) } : l
-    }))
+    setCart(prev => {
+      if (!prev.length) return prev
+      let changed = false
+      const next = prev.map(l => {
+        const prod = products.find(x => x.id === l.id)
+        if (!prod) return l
+        const want = map[l.id] ? Number(map[l.id].price) : Number(prod.price)
+        if (Number(l.price) !== want) { changed = true; return { ...l, price: want } }
+        return l
+      })
+      if (changed) setCartRepriced(true)
+      return changed ? next : prev
+    })
     setCat(c => (c === OFFERS && !Object.keys(map).length ? 'all' : c))
+    setPromoTick(n => n + 1)
   }, [products])
+
+  // Wait for the exact instant the next promotion starts or stops.
+  //
+  // Nothing is written to the database at that instant, so there is no
+  // revision to notice and no realtime event to receive — the boundary is
+  // already known from the rows in hand, and the page simply waits for it.
+  // One timer covers every promotion, re-armed each time it fires.
+  useEffect(() => {
+    const delay = boundaryDelay(nextBoundary(promoRows.current))
+    if (delay === null) return
+    const id = setTimeout(revaluePromos, delay)
+    return () => clearTimeout(id)
+  }, [promoTick, revaluePromos])
 
   const cats = useMemo(() => ['all', ...[...new Set(products.filter(p => p.category).map(p => p.category))].sort()], [products])
   // Category tiles: each category with the first in-stock product image as its cover.
@@ -631,7 +662,7 @@ export default function App() {
 
       {/* PROMO BANNER */}
 
-      {activePromo && <div className="bg-[var(--color-promo)] relative overflow-hidden"><div className="max-w-7xl mx-auto px-4 h-10 flex items-center justify-center gap-3 text-xs text-white relative z-10"><span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" /><span className="font-bold uppercase tracking-wide truncate">{activePromo.name}</span><span className="hidden sm:inline text-white/70">ends in</span><Timer endDate={promoEndsAt || activePromo.end_date} onEnd={onPromoEnded} /><button onClick={() => { setCat(OFFERS); go('shop', '/shop/offers') }} className="ml-1 h-6 px-3 bg-white text-[var(--color-promo)] rounded-full text-[10px] font-bold hover:bg-white/90 transition">Shop Now</button></div></div>}
+      {activePromo && <div className="bg-[var(--color-promo)] relative overflow-hidden"><div className="max-w-7xl mx-auto px-4 h-10 flex items-center justify-center gap-3 text-xs text-white relative z-10"><span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" /><span className="font-bold uppercase tracking-wide truncate">{activePromo.name}</span><span className="hidden sm:inline text-white/70">ends in</span><Timer endDate={promoEndsAt || activePromo.end_date} onEnd={revaluePromos} /><button onClick={() => { setCat(OFFERS); go('shop', '/shop/offers') }} className="ml-1 h-6 px-3 bg-white text-[var(--color-promo)] rounded-full text-[10px] font-bold hover:bg-white/90 transition">Shop Now</button></div></div>}
 
       {/* TOAST */}
       {toast && <div className="fixed top-16 left-1/2 -translate-x-1/2 bg-gray-900 text-white px-5 py-2 rounded-full text-sm font-medium z-[100] shadow-lg" style={{ animation: 'fadeIn 0.2s ease' }}>{toast}</div>}
@@ -759,7 +790,7 @@ export default function App() {
                 {promoEndsAt && (
                   <div className="ml-auto flex items-center gap-2.5">
                     <span className="text-[10px] font-bold uppercase tracking-[0.2em] text-zinc-400">Ends in</span>
-                    <Timer endDate={promoEndsAt} onEnd={onPromoEnded} />
+                    <Timer endDate={promoEndsAt} onEnd={revaluePromos} />
                   </div>
                 )}
               </div>

@@ -14,7 +14,7 @@ import { saleFailureMessage } from '../lib/saleFailure'
 
 
 export default function CartDrawer({ open, onClose, onReceipt }) {
-  const { cart, updateCartQty, removeFromCart, clearCart, deductStock, user, mode, beginTx, endTx } = useStore()
+  const { cart, updateCartQty, removeFromCart, clearCart, deductStock, user, mode, beginTx, endTx, tillBranchId } = useStore()
   const [discount, setDiscount] = useState(0)
   const [phone, setPhone] = useState('')
   const [isWhatsApp, setIsWhatsApp] = useState(false)
@@ -88,6 +88,11 @@ export default function CartDrawer({ open, onClose, onReceipt }) {
         // Passed straight in: `sales` is append-only for the app now, so the
         // old follow-up UPDATE would silently do nothing.
         p_split_cash: num(extraData.splitCash), p_split_momo: num(extraData.splitMomo),
+        // Which counter sold it. record_sale resolves this itself and prices
+        // the line against THAT branch -- the till never gets to assert a
+        // price. Empty means the default branch, which is what every till did
+        // before branches existed.
+        p_branch: tillBranchId || null,
       })
       if (data?.success) {
         // Link the sale back to the payment order. The walk-in MoMo flow

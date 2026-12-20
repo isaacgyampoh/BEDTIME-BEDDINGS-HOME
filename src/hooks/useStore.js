@@ -27,7 +27,7 @@ const mapExpense = e => ({ id: e.id, date: e.date, category: e.category, descrip
 const mapCustomer = c => ({ id: c.id, phone: c.phone, visitCount: num(c.visit_count), totalSpent: num(c.total_spent), lastVisit: c.last_visit })
 const mapWAOrder = o => ({ id: o.id, orderNo: o.order_no, date: o.date, customerName: o.customer_name, customerPhone: o.customer_phone, items: typeof o.items === 'string' ? JSON.parse(o.items) : (o.items || []), subtotal: num(o.subtotal), deliveryFee: num(o.delivery_fee), total: num(o.total), address: o.address, notes: o.notes, status: o.status, paystackRef: o.paystack_ref, paidAt: o.paid_at, processedBy: o.processed_by, processedAt: o.processed_at, ussdCode: o.ussd_code, trackingNo: o.tracking_no || '', deliveryStatus: o.delivery_status || '', deliveryGuy: o.delivery_guy || '', deliveredAt: o.delivered_at, deliveryNotes: o.delivery_notes || '', source: o.source || (String(o.order_no||'').startsWith('WEB-') ? 'web' : String(o.order_no||'').startsWith('WA-') ? 'whatsapp' : 'walkin'), detailsFilled: !!o.details_filled, saleReceiptNo: o.sale_receipt_no || null, branchId: o.branch_id || null })
 const mapRefund = r => ({ id: r.id, refundNo: r.refund_no, date: r.date, originalReceiptNo: r.original_receipt_no, items: typeof r.items === 'string' ? JSON.parse(r.items) : (r.items || []), refundAmount: num(r.refund_amount), reason: r.reason, processedBy: r.processed_by, customer: r.customer, status: r.status })
-const mapPromo = p => ({ id: p.id, name: p.name, startDate: p.start_date, endDate: p.end_date, items: typeof p.items === 'string' ? JSON.parse(p.items) : (p.items || []), active: p.active })
+const mapPromo = p => ({ id: p.id, name: p.name, startDate: p.start_date, endDate: p.end_date, startsAt: p.starts_at || null, endsAt: p.ends_at || null, items: typeof p.items === 'string' ? JSON.parse(p.items) : (p.items || []), active: p.active })
 const mapInvoice = i => ({ id: i.id, invoiceId: i.invoice_id, date: i.date, supplier: i.supplier, amount: num(i.amount), notes: i.notes, image: i.image || '' })
 const mapStockTake = s => ({ id: s.id, date: s.date, items: typeof s.items === 'string' ? JSON.parse(s.items) : (s.items || []), notes: s.notes, conductedBy: s.conducted_by })
 const mapStockAdj = a => ({ id: a.id, date: a.date, productId: a.product_id, productName: a.product_name, qty: num(a.qty), reason: a.reason, notes: a.notes, adjustedBy: a.adjusted_by })
@@ -120,6 +120,11 @@ const qAll = async (sb, table, opts = {}) => {
 /** Which tables came back incomplete, so a screen can mark its totals. */
 export const isTruncated = (table) => truncatedTables.has(table)
 
+const TILL_BRANCH_KEY = 'till-branch'
+function readTillBranch() {
+  try { return localStorage.getItem(TILL_BRANCH_KEY) || '' } catch { return '' }
+}
+
 export const useStore = create((set, get) => ({
   // Set when a data load fails because the session is gone. The UI shows a
   // banner instead of an empty till, which is the whole point.
@@ -131,6 +136,30 @@ export const useStore = create((set, get) => ({
     const { data } = await sb.from('branches')
       .select('id,code,name,display_name,slug,active,is_default').order('sort_order')
     if (Array.isArray(data)) set({ branches: data })
+  },
+
+  // Which branches each promotion is narrowed to. No entry means every branch,
+  // which is what every promotion written before branches existed must keep
+  // meaning. Held here so one map serves the till, the catalogue and the
+  // promotions screen rather than each deciding for itself.
+  promoScopes: {},
+  refreshPromoScopes: async () => {
+    const sb = getSupabase(); if (!sb) return
+    const { data } = await sb.from('promo_branches').select('promo_id,branch_id')
+    if (!Array.isArray(data)) return
+    const map = {}
+    for (const r of data) (map[r.promo_id] ||= []).push(r.branch_id)
+    set({ promoScopes: map })
+  },
+
+  // The branch THIS till sells from. A device setting, not an account one:
+  // the counter in Ho and the counter in Accra are different machines, and a
+  // manager who signs in at either must not carry the other's prices with
+  // them. Empty until it is set, which means "not narrowed" everywhere.
+  tillBranchId: readTillBranch(),
+  setTillBranch: (id) => {
+    try { localStorage.setItem(TILL_BRANCH_KEY, id || '') } catch { /* private mode */ }
+    set({ tillBranchId: id || '' })
   },
 
   authExpired: false,
@@ -314,12 +343,15 @@ export const useStore = create((set, get) => ({
     failedTables.delete('products')
     try {
       // PHASE 1: Only what POS needs immediately
-      const [prodData, staffData, bunData, promoData, branchRes] = await Promise.all([
+      const [prodData, staffData, bunData, promoData, branchRes, scopeRes] = await Promise.all([
         q(sb, 'products', { select: 'id,name,category,cost_price,price,wholesale_price,wholesale_min_qty,quantity,image,group_tag,description', order: 'name', asc: true }),
         q(sb, 'staff_safe', { select: 'id,name,role,active' }),
         q(sb, 'bundles', { select: 'id,name,products,bundle_price,active' }),
-        qAll(sb, 'promos', { select: 'id,name,start_date,end_date,items,active', order: 'created_at' }),
+        qAll(sb, 'promos', { select: 'id,name,start_date,end_date,starts_at,ends_at,items,active', order: 'created_at' }),
         sb.from('branches').select('id,code,name,display_name,slug,active,is_default').order('sort_order'),
+        // Needed in phase 1, not phase 2: a promotion scoped to Ho must not
+        // flash at the Accra price while the narrowing is still loading.
+        sb.from('promo_branches').select('promo_id,branch_id'),
       ])
 
       // Products are the one list the till cannot work without. An empty list
@@ -344,6 +376,7 @@ export const useStore = create((set, get) => ({
         // without a label still packs, and the server stamped the origin
         // regardless of whether this list arrived.
         branches: Array.isArray(branchRes?.data) ? branchRes.data : [],
+        promoScopes: (scopeRes?.data || []).reduce((m, r) => { (m[r.promo_id] ||= []).push(r.branch_id); return m }, {}),
         loading: false,
       })
 
@@ -396,7 +429,9 @@ export const useStore = create((set, get) => ({
   refreshExpenses: async () => { const sb = getSupabase(); if (!sb) return; const d = await qAll(sb, 'expenses', { select: 'id,date,category,description,amount', order: 'date' }); set({ expenses: d.map(mapExpense) }) },
   refreshCustomers: async () => { const sb = getSupabase(); if (!sb) return; const d = await qAll(sb, 'customers', { select: 'id,phone,visit_count,total_spent,last_visit', order: 'total_spent' }); set({ customers: d.map(mapCustomer) }) },
   refreshRefunds: async () => { const sb = getSupabase(); if (!sb) return; const d = await qAll(sb, 'refunds', { order: 'date' }); set({ refunds: d.map(mapRefund) }) },
-  refreshPromos: async () => { const sb = getSupabase(); if (!sb) return; const d = await qAll(sb, 'promos', { select: 'id,name,start_date,end_date,items,active', order: 'created_at' }); set({ promos: d.map(mapPromo) }) },
+  // Promotions and their branch scope always move together: a promotion whose
+  // rows arrived without its narrowing prices in every branch for a moment.
+  refreshPromos: async () => { const sb = getSupabase(); if (!sb) return; const d = await qAll(sb, 'promos', { select: 'id,name,start_date,end_date,starts_at,ends_at,items,active', order: 'created_at' }); set({ promos: d.map(mapPromo) }); await get().refreshPromoScopes() },
   refreshInvoices: async () => { const sb = getSupabase(); if (!sb) return; const d = await qAll(sb, 'invoices', { order: 'date' }); set({ invoices: d.map(mapInvoice) }) },
   refreshStockTakes: async () => { const sb = getSupabase(); if (!sb) return; const d = await qAll(sb, 'stock_takes', { order: 'date' }); set({ stockTakes: d.map(mapStockTake) }) },
   refreshStockAdjustments: async () => { const sb = getSupabase(); if (!sb) return; const d = await qAll(sb, 'stock_adjustments', { select: 'id,date,product_id,product_name,qty,reason,notes,adjusted_by', order: 'date' }); set({ stockAdjustments: d.map(mapStockAdj) }) },

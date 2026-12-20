@@ -1,8 +1,9 @@
-import { useState, useMemo, memo } from 'react'
+import { useState, useMemo, useEffect, memo } from 'react'
 import { usePosMode } from '../hooks/usePosMode'
 import TextKeyboard from '../components/TextKeyboard'
 import { useStore } from '../hooks/useStore'
-import { money, num, today, thumb } from '../lib/utils'
+import { money, num, thumb } from '../lib/utils'
+import { promoPriceMap, nextPromoBoundary } from '../lib/promoScope'
 import toast from 'react-hot-toast'
 
 const ProductCard = memo(({ item, price, hasPromo, onAdd }) => {
@@ -31,23 +32,51 @@ const ProductCard = memo(({ item, price, hasPromo, onAdd }) => {
 })
 
 export default function POS() {
-  const { products, bundles, promos, mode, setMode, selectedCat, setCat, addToCart, loadError, loadAll } = useStore()
+  const { products, bundles, promos, promoScopes, branches, tillBranchId, setTillBranch, mode, setMode, selectedCat, setCat, addToCart, loadError, loadAll } = useStore()
   const [query, setQuery] = useState('')
   const touchPOS = usePosMode()
   const [kbOpen, setKbOpen] = useState(false)
 
   const categories = useMemo(() => ['all', ...new Set(products.filter(p => p.category).map(p => p.category))], [products])
 
-  const promoPriceMap = useMemo(() => {
-    const map = {}; const t = today()
-    for (const p of promos) {
-      if (!p.active || p.startDate > t || p.endDate < t) continue
-      for (const it of p.items) { const pr = num(it.promoPrice); if (pr > 0 && (!map[it.productId] || pr < map[it.productId])) map[it.productId] = pr }
-    }
-    return map
-  }, [promos])
+  // Re-evaluated at every promotion boundary, so a till left open through a
+  // promotion's start or end stops showing a price the server will refuse.
+  // Nothing is written at that instant, so there is nothing to sync and no
+  // revision to notice -- the boundary is known from the rows already here.
+  const [branchMenu, setBranchMenu] = useState(false)
+  // Active branches only: a counter that has been closed must not still be
+  // sellable from. The default branch is what an unset till sells as, which is
+  // exactly what record_sale stamps when no branch is passed.
+  const sellingBranches = useMemo(() => branches.filter(b => b.active), [branches])
+  const tillBranch = useMemo(
+    () => sellingBranches.find(b => b.id === tillBranchId) || sellingBranches.find(b => b.is_default) || null,
+    [sellingBranches, tillBranchId])
 
-  const getPrice = (p) => promoPriceMap[p.id] || (mode === 'wholesale' && p.wholesalePrice > 0 ? p.wholesalePrice : p.price)
+  const [promoClock, setPromoClock] = useState(0)
+  useEffect(() => {
+    const at = nextPromoBoundary(promos)
+    if (at === null) return
+    // setTimeout keeps its delay in a 32-bit int; past that it fires at once,
+    // in a loop. A distant boundary costs one harmless extra wake-up instead.
+    const id = setTimeout(() => setPromoClock(n => n + 1), Math.min(at - Date.now() + 1000, 0x7fffffff))
+    return () => clearTimeout(id)
+  }, [promos, promoClock])
+
+  // Branch-scoped, so the Ho till shows the Ho price and the Accra till does
+  // not. The same function the catalogue and the cart use.
+  //
+  // The RESOLVED branch, not the stored id: an unset till sells as the default
+  // branch, and record_sale prices it against the default branch. If the screen
+  // narrowed on nothing while the server narrowed on Accra, the till would show
+  // a Ho price the sale is then refused for. The stored id is the fallback so a
+  // Ho till still prices correctly when the branch list has not arrived.
+  const promos4Branch = useMemo(
+    () => promoPriceMap(promos, promoScopes, tillBranch?.id || tillBranchId),
+    // promoClock is the boundary tick; the map is what has to change with it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [promos, promoScopes, tillBranch, tillBranchId, promoClock])
+
+  const getPrice = (p) => promos4Branch[p.id]?.price || (mode === 'wholesale' && p.wholesalePrice > 0 ? p.wholesalePrice : p.price)
 
   const filtered = useMemo(() => {
     const q = query.toLowerCase()
@@ -62,12 +91,12 @@ export default function POS() {
     } else {
       if (item.quantity === 0) return
       const price = getPrice(item)
-      if (addToCart({ productId: item.id, name: item.name, price, costPrice: item.costPrice, image: item.image, originalPrice: item.price, isPromo: !!promoPriceMap[item.id] })) toast.success('Added')
+      if (addToCart({ productId: item.id, name: item.name, price, costPrice: item.costPrice, image: item.image, originalPrice: item.price, isPromo: !!promos4Branch[item.id] })) toast.success('Added')
       else toast.error('Out of stock')
     }
   }
 
-  const searchAdd = (p) => { if (!p || p.quantity === 0) return false; const pr = getPrice(p); if (addToCart({ productId: p.id, name: p.name, price: pr, costPrice: p.costPrice, image: p.image, originalPrice: p.price, isPromo: !!promoPriceMap[p.id] })) { toast.success(p.name); return true } return false }
+  const searchAdd = (p) => { if (!p || p.quantity === 0) return false; const pr = getPrice(p); if (addToCart({ productId: p.id, name: p.name, price: pr, costPrice: p.costPrice, image: p.image, originalPrice: p.price, isPromo: !!promos4Branch[p.id] })) { toast.success(p.name); return true } return false }
 
   // Typing (scanner or on-screen keyboard) auto-adds on an exact name match,
   // matching the previous behaviour of the raw input.
@@ -84,11 +113,47 @@ export default function POS() {
     if (query.trim() && filtered[0] && mode !== 'bundle' && searchAdd(filtered[0])) setQuery('')
   }
 
-  const promoCount = Object.keys(promoPriceMap).length
+  const promoCount = Object.keys(promos4Branch).length
 
   return (
     <div >
-      <h1 className="text-[19px] md:text-[22px] font-bold tracking-tight">Point of Sale</h1>
+      <div className="flex items-start justify-between gap-3">
+        <h1 className="text-[19px] md:text-[22px] font-bold tracking-tight">Point of Sale</h1>
+
+        {/* Which counter this till sells as. On screen at all times, because a
+            cashier must never have to wonder which branch a receipt will say,
+            and because it decides which promotions price here. Hidden entirely
+            in a one-branch shop. */}
+        {sellingBranches.length > 1 && (
+          <div className="relative flex-shrink-0">
+            <button onClick={() => setBranchMenu(v => !v)} aria-haspopup="listbox" aria-expanded={branchMenu}
+              aria-label={`Selling as ${tillBranch?.name || 'the main branch'}. Change counter`}
+              className="h-10 pl-3 pr-2.5 bg-white rounded-xl flex items-center gap-2 active:scale-95 transition">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="text-stone-400" aria-hidden="true">
+                <path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0z" /><circle cx="12" cy="10" r="3" />
+              </svg>
+              <span className="text-[13px] font-bold text-gray-900">{tillBranch?.name || 'Main'}</span>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" className="text-stone-400" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg>
+            </button>
+            {branchMenu && (
+              <>
+                <button className="fixed inset-0 z-40 cursor-default" aria-label="Close" onClick={() => setBranchMenu(false)} />
+                <div role="listbox" className="absolute right-0 top-12 z-50 w-56 bg-white rounded-xl shadow-xl border border-stone-100 p-1.5">
+                  <div className="px-2.5 py-1.5 text-[11px] font-bold text-stone-400 uppercase tracking-wide">Selling as</div>
+                  {sellingBranches.map(b => (
+                    <button key={b.id} role="option" aria-selected={b.id === tillBranch?.id}
+                      onClick={() => { setTillBranch(b.id); setBranchMenu(false); toast.success(`Now selling as ${b.name}`) }}
+                      className={`w-full h-11 px-2.5 rounded-lg flex items-center justify-between text-left text-[14px] font-semibold transition ${b.id === tillBranch?.id ? 'bg-gray-900 text-white' : 'text-stone-600 hover:bg-stone-50'}`}>
+                      <span className="truncate">{b.name}</span>
+                      {b.id === tillBranch?.id && <span className="text-[11px] font-bold opacity-70">THIS TILL</span>}
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
+          </div>
+        )}
+      </div>
 
       {promoCount > 0 && (
         <div className="bg-gray-900 rounded-xl px-4 py-2.5 mt-3 flex items-center gap-3 text-white ">
@@ -156,7 +221,7 @@ export default function POS() {
               <div className="text-lg font-bold mt-1">{money(item.bundlePrice)}</div>
             </button>
           )
-          return <ProductCard key={item.id} item={item} price={getPrice(item)} hasPromo={!!promoPriceMap[item.id]} onAdd={() => doAdd(item)} />
+          return <ProductCard key={item.id} item={item} price={getPrice(item)} hasPromo={!!promos4Branch[item.id]} onAdd={() => doAdd(item)} />
         })}
       </div>
 

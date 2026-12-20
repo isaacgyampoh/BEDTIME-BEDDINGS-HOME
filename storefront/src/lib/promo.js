@@ -23,24 +23,102 @@ export function discountPct(original, promoPrice) {
   return Math.round((1 - p / o) * 100)
 }
 
-/** Is this promo row running today? */
-export function isLive(promo, today = todayISO()) {
+/**
+ * Is this promo row running right now?
+ *
+ * Two kinds of window exist, and the exact one wins where it is set:
+ *
+ *   starts_at / ends_at  an instant, written by the admin form when the
+ *                        manager gives a time of day ("Monday 12:00").
+ *   start_date/end_date  a whole trading day, both ends counting.
+ *
+ * The exact pair MUST be honoured here, because public_order_create on the
+ * server honours it. When the shop front ignored it, a promotion scheduled for
+ * noon was priced from midnight, the customer saw 70 and the server charged
+ * 100 — and refused the order with "prices have changed", which is correct and
+ * unreadable next to a label still saying 70.
+ */
+export function isLive(promo, today = todayISO(), now = Date.now()) {
   if (!promo || promo.active === false) return false
+
+  // BOTH windows have to hold, each side independent — exactly what
+  // product_effective_price does in the database. A missing bound is
+  // unbounded. (Letting the instant REPLACE the day was wrong for the one
+  // case the admin form allows: a time on the start and none on the end. The
+  // server then stopped at the end of the last day while the page ran on.)
+  const startsAt = promo.starts_at ? Date.parse(promo.starts_at) : NaN
+  const endsAt = promo.ends_at ? Date.parse(promo.ends_at) : NaN
   const from = (promo.start_date || '').slice(0, 10)
   const to = (promo.end_date || '').slice(0, 10)
-  if (from && from > today) return false      // not started
+
+  if (Number.isFinite(endsAt) && now > endsAt) return false
   if (to && to < today) return false          // finished — the last day counts
+  if (Number.isFinite(startsAt) && now < startsAt) return false
+  if (from && from > today) return false      // not started
   return true
+}
+
+/**
+ * The next instant at which any of these promotions starts or stops.
+ *
+ * This is what makes a scheduled promotion begin and an expired one end on an
+ * open tab with NOTHING WRITTEN TO THE DATABASE. Waiting for a revision to
+ * change cannot work: at a promotion's start time no row changes, so there is
+ * no revision to notice. The boundary is already known from the rows in hand,
+ * so the page can simply wait for it.
+ *
+ * Returns a millisecond timestamp, or null when nothing changes from here on.
+ */
+export function nextBoundary(rows, now = Date.now()) {
+  let soonest = null
+  const consider = (t) => {
+    if (Number.isFinite(t) && t > now && (soonest === null || t < soonest)) soonest = t
+  }
+  // The EFFECTIVE bound on each side, because both windows have to hold: the
+  // promotion starts at the later of its two starts and stops at the earlier
+  // of its two ends. Taking only the exact instant would miss a boundary when
+  // the two disagree; taking both unconditionally would wake the page at a
+  // midnight that changes nothing.
+  //
+  // Ghana keeps UTC+0 all year, so midnight UTC is midnight in Accra. The last
+  // day counts in full, so a whole-day promo ends at the midnight that begins
+  // the following day.
+  const dayStart = (d) => (d ? Date.parse(`${String(d).slice(0, 10)}T00:00:00Z`) : NaN)
+  const dayEnd = (d) => (d ? dayStart(d) + 86400000 : NaN)
+  const later = (a, b) => (Number.isFinite(a) && Number.isFinite(b) ? Math.max(a, b) : (Number.isFinite(a) ? a : b))
+  const earlier = (a, b) => (Number.isFinite(a) && Number.isFinite(b) ? Math.min(a, b) : (Number.isFinite(a) ? a : b))
+
+  for (const p of rows || []) {
+    if (!p || p.active === false) continue
+    consider(later(p.starts_at ? Date.parse(p.starts_at) : NaN, dayStart(p.start_date)))
+    consider(earlier(p.ends_at ? Date.parse(p.ends_at) : NaN, dayEnd(p.end_date)))
+  }
+  return soonest
+}
+
+/**
+ * How long to wait for that boundary, in milliseconds a timer will accept.
+ *
+ * setTimeout keeps its delay in a 32-bit int: anything over about 24.8 days
+ * overflows and fires IMMEDIATELY, in a loop. Capping means a distant boundary
+ * costs one harmless extra wake-up instead of a spin.
+ */
+export const MAX_TIMEOUT = 0x7fffffff
+export function boundaryDelay(at, now = Date.now()) {
+  if (at === null || at === undefined || !Number.isFinite(at)) return null
+  // A whole second of slack, so the timer never fires a millisecond early and
+  // re-reads the same state it already had.
+  return Math.min(Math.max(at - now + 1000, 1000), MAX_TIMEOUT)
 }
 
 /**
  * Live promos and the product -> { price, name } map they produce.
  * A product in more than one live promo gets the cheapest price.
  */
-export function buildPromoMap(rows, today = todayISO()) {
+export function buildPromoMap(rows, today = todayISO(), now = Date.now()) {
   const map = {}, active = []
   for (const p of rows || []) {
-    if (!isLive(p, today)) continue
+    if (!isLive(p, today, now)) continue
     let items
     try { items = typeof p.items === 'string' ? JSON.parse(p.items) : p.items }
     catch { continue }
@@ -73,8 +151,21 @@ export function promoHeading(promos) {
  * wherever it is being watched from.
  */
 export function promoEndsAt(promos) {
-  const ends = (promos || []).map(p => (p?.end_date || '').slice(0, 10)).filter(Boolean).sort()
-  return ends.length ? `${ends[ends.length - 1]}T23:59:59+00:00` : null
+  const ends = (promos || [])
+    // An exact end instant is what the server will enforce, so it is what the
+    // countdown must show. Falling back to the whole-day end told a customer
+    // a promotion ending at 18:00 had until midnight.
+    .map(p => p?.ends_at
+      ? new Date(p.ends_at).toISOString()
+      : (p?.end_date ? `${String(p.end_date).slice(0, 10)}T23:59:59.000Z` : ''))
+    .map(x => x.replace(/\.\d{3}Z$/, 'Z'))
+    .filter(Boolean)
+    .sort()
+  if (!ends.length) return null
+  const last = ends[ends.length - 1]
+  // Keep the shape the countdown has always been given: an explicit offset, so
+  // it is never read in the viewer's own timezone.
+  return last.replace(/Z$/, '+00:00')
 }
 
 /**

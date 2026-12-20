@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo } from 'react'
 import { getSupabase } from '../lib/supabase'
 import { SHOP, thumb as sharedThumb } from '../lib/utils'
+import { promoPriceMap } from '../lib/promoScope'
 
 const money = v => 'GHS ' + Number(v || 0).toFixed(2)
 
@@ -47,11 +48,26 @@ export default function Catalog() {
     const items = (data || []).filter(p => p.quantity > 0); setProducts(items); setLoading(false)
     try { sessionStorage.setItem('cat_p', JSON.stringify(items)); sessionStorage.setItem('cat_t', String(Date.now())) } catch {}
   }
+  // The shared catalogue is not a branch, so it shows the DEFAULT branch's
+  // prices: a link sent to anyone must not quote a Ho-only price to a customer
+  // walking into Accra. This used to work the dates out for itself, and dropped
+  // a promotion at midnight ON its last day -- the last day is a trading day.
   const loadPromos = async () => {
-    const sb = getSupabase(); const { data } = await sb.from('promos').select('id,name,start_date,end_date,items,active').eq('active', true)
-    if (!data?.length) return; const now = new Date(), map = {}
-    for (const p of data) { if (p.start_date && new Date(p.start_date) > now) continue; if (p.end_date && new Date(p.end_date) < now) continue; let items = p.items; if (typeof items === 'string') { try { items = JSON.parse(items) } catch { continue } }; if (!Array.isArray(items)) continue; for (const it of items) { const pid = it.productId || it.product_id, pp = Number(it.promoPrice || it.promo_price || 0); if (pid && pp > 0 && (!map[pid] || pp < map[pid].price)) map[pid] = { price: pp, name: p.name } } }
-    setPromoMap(map)
+    const sb = getSupabase()
+    const [{ data }, { data: branches }, { data: scopeRows }] = await Promise.all([
+      sb.from('promos').select('id,name,start_date,end_date,starts_at,ends_at,items,active').eq('active', true),
+      sb.from('branches').select('id,is_default').eq('is_default', true).limit(1),
+      sb.from('promo_branches').select('promo_id,branch_id'),
+    ])
+    if (!data?.length) return
+    const scopes = {}
+    for (const r of scopeRows || []) (scopes[r.promo_id] ||= []).push(r.branch_id)
+    const rows = data.map(p => {
+      let items = p.items
+      if (typeof items === 'string') { try { items = JSON.parse(items) } catch { items = [] } }
+      return { ...p, startDate: p.start_date, endDate: p.end_date, startsAt: p.starts_at, endsAt: p.ends_at, items: Array.isArray(items) ? items : [] }
+    })
+    setPromoMap(promoPriceMap(rows, scopes, branches?.[0]?.id || ''))
   }
 
   const cats = useMemo(() => ['all', ...[...new Set(products.filter(p => p.category).map(p => p.category))].sort()], [products])
