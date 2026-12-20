@@ -14,10 +14,46 @@
  */
 const sleep = (ms) => new Promise(r => setTimeout(r, ms))
 
+/**
+ * Every host the app sends writes to.
+ *
+ * This used to be the single pattern '*supabase.co/*'. When the backend moved
+ * to api.bedtimehome.com the pattern stopped matching anything, and with it
+ * every one of these suites quietly stopped stubbing writes -- a cash sale in
+ * the POS scenario would have been a real sale, in the real shop, with real
+ * stock deducted. Nothing failed to say so, because a test that writes to
+ * production still passes.
+ *
+ * So the list is checked against the app's own configured API host on every
+ * run, below. If the backend moves again, the run stops instead of billing it
+ * to the business.
+ */
+const WRITE_HOSTS = ['api.bedtimehome.com', 'supabase.co', 'workers.dev']
+
+function apiHostFromSource() {
+  const src = require('node:fs').readFileSync(
+    require('node:path').join(__dirname, '..', '..', 'src', 'lib', 'runtimeConfig.js'), 'utf8')
+  const m = src.match(/apiBase:\s*'([^']+)'/)
+  if (!m) throw new Error('could not read apiBase out of src/lib/runtimeConfig.js')
+  return new URL(m[1]).host
+}
+
 /** Network layer: record writes, answer them, and let scenarios script more. */
 async function intercept(dbg, net) {
   let saleN = 0
-  await dbg.sendCommand('Fetch.enable', { patterns: [{ urlPattern: '*supabase.co/*', requestStage: 'Request' }] })
+
+  // Refuse to run at all rather than write to the live shop.
+  const host = apiHostFromSource()
+  if (!WRITE_HOSTS.some(h => host === h || host.endsWith('.' + h) || host.endsWith(h))) {
+    throw new Error(
+      `e2e would NOT stub writes: the app posts to ${host}, which no pattern in ` +
+      `WRITE_HOSTS covers. Add it to tests/e2e/flow.cjs before running, or this ` +
+      `suite writes real sales to production.`)
+  }
+
+  await dbg.sendCommand('Fetch.enable', {
+    patterns: WRITE_HOSTS.map(h => ({ urlPattern: `*${h}/*`, requestStage: 'Request' })),
+  })
   dbg.on('message', async (_e, method, p) => {
     if (method !== 'Fetch.requestPaused') return
     const { requestId, request } = p
