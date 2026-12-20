@@ -13,11 +13,30 @@
  * the whole rollback, and it works for the receipts from August as well as
  * for a product added this morning.
  *
- *   VITE_IMAGE_HOST unset        serve from Supabase, exactly as now
- *   VITE_IMAGE_HOST=https://…    serve the same file from the R2 Worker
+ *   VITE_IMAGE_HOST unset        serve from the R2 Worker, where the photos are
+ *   VITE_IMAGE_HOST=https://…    serve them from there instead
+ *   VITE_IMAGE_HOST=''           serve the stored URL untouched
+ *
+ * The default used to be "serve the stored URL unchanged", which was right
+ * while the stored URL was a live Supabase project. It is not one any more:
+ * every stored path now answers 404 "Object not found", so an unset variable
+ * meant a shop with no product photos at all. The default is the live Worker,
+ * the same way the backend address defaults to the live API.
+ *
+ * Note the long form: Vite statically replaces `import.meta.env.VITE_X` ONLY
+ * when it is written as that exact member expression. `import.meta.env?.X`
+ * leaves it undefined in the production bundle -- so the variable could not
+ * have taken effect here even if it had been set.
  */
 
-const HOST = String(import.meta.env?.VITE_IMAGE_HOST || '').replace(/\/+$/, '')
+const LIVE_IMAGE_HOST = 'https://bedtime-images.nanagyams99.workers.dev'
+const CONFIGURED = (() => {
+  try {
+    const v = import.meta.env.VITE_IMAGE_HOST
+    return typeof v === 'string' ? v : null
+  } catch { return null }
+})()
+const HOST = String(CONFIGURED === null ? LIVE_IMAGE_HOST : CONFIGURED).replace(/\/+$/, '')
 
 /** The storage path inside the bucket, or null if this is not a bucket URL. */
 export function storagePath(url, bucket = 'product-images') {

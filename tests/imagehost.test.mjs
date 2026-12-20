@@ -67,3 +67,22 @@ t.eq('and the host reports itself as the Worker', imageHostName(), W)
 // trip, because the Worker is what refuses it and the Worker sees this string.
 t.ok('traversal is visible in the path for the Worker to reject',
   storagePath(SB.replace('products/', '../')) === '../1786368656294-dab7i2.jpg')
+
+// ── the shop front keeps its own copy of this, and it drifted ─────────────
+//
+// The admin app was given the live default; the shop front was not, and its
+// copy also read the variable as `import.meta.env?.VITE_IMAGE_HOST`, which
+// Vite does not substitute. Every stored path now answers 404 "Object not
+// found", so the live shop rendered 374 product photos and loaded none of
+// them. These assertions are here so the two copies cannot drift again.
+{
+  const shop = await import('../storefront/src/lib/imageHost.js')
+  t.eq('the shop front serves photos from the Worker too', shop.imageHostName(), W)
+  t.eq('and rewrites a stored URL the same way',
+    shop.imageUrl(SB), `${W}/img/products/1786368656294-dab7i2.jpg`)
+  t.eq('it reads the same storage path', shop.storagePath(SB), 'products/1786368656294-dab7i2.jpg')
+  t.eq('a non-bucket URL is left alone',
+    shop.imageUrl('https://res.cloudinary.com/x/image/upload/v1/a.jpg'),
+    'https://res.cloudinary.com/x/image/upload/v1/a.jpg')
+  t.eq('an empty value stays empty', shop.imageUrl(''), '')
+}
