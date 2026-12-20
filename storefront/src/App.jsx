@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, useRef, useCallback } from 'react'
-import { pickBranch, readStoredBranch, storeBranch } from './lib/branch'
+import { pickBranch, readStoredBranch, storeBranch, branchIsOpen, nextBranchBoundary } from './lib/branch'
 import { supabase, rpcOrNull } from './lib/supabase'
 import { priceCart } from './lib/pricing'
 import { buildPromoMap, discountPct, promoHeading as headingFor, promoEndsAt as endsAtFor, promoFirst, orderPromoFirst, promoSavings, promoIds, nextBoundary, boundaryDelay } from './lib/promo'
@@ -150,30 +150,67 @@ export default function App() {
   // True only on a first visit with no campaign in the URL: the one moment
   // it is worth asking. A campaign link has already answered the question.
   const [needsFirstChoice, setNeedsFirstChoice] = useState(false)
+  // Bumped at the instant a branch's operating period opens or closes, so a
+  // tab left open through the end of a campaign stops offering it. Nothing is
+  // written to the database at that moment, so there is nothing to notice.
+  const [branchClock, setBranchClock] = useState(0)
   useEffect(() => {
     let gone = false
     ;(async () => {
       // `supabase` is the instance here; the POS is the one with getSupabase().
       if (!supabase) return
+      // status and the operating period come down too, and `active` is no
+      // longer filtered in SQL: whether a branch is trading depends on the
+      // clock, which a query cannot answer once and stay right about.
       const { data } = await supabase.from('branches')
-        .select('id,code,name,display_name,slug,active,is_default')
-        .eq('active', true).order('sort_order')
+        .select('id,code,name,display_name,slug,active,status,active_from,active_until,is_default')
+        .order('sort_order')
       if (gone || !Array.isArray(data) || !data.length) return
       setBranches(data)
-      const def = data.find(b => b.is_default)
-      const remembered = readStoredBranch()
-      const chosen = pickBranch(window.location, data.map(b => b.slug),
-                                def?.slug || data[0].slug, remembered)
-      setBranchSlug(chosen)
-      storeBranch(chosen)
-      // Ask only when nothing has decided for them: no campaign link, no
-      // earlier visit, and more than one place to shop from. Anyone arriving
-      // through /ho has already said where they are shopping.
-      const fromLink = pickBranch(window.location, data.map(b => b.slug), '', null)
-      if (!remembered && !fromLink && data.length > 1) setNeedsFirstChoice(true)
     })()
     return () => { gone = true }
   }, [])
+
+  // Only branches actually trading are offered. A closed one is not deleted,
+  // not merged and not hidden from the shop's own records -- it is simply not
+  // somewhere a customer can shop from today.
+  const openBranches = useMemo(
+    () => branches.filter(b => branchIsOpen(b)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [branches, branchClock])
+
+  // Resolve where this customer is shopping from, against the branches that
+  // are OPEN. Re-run when one closes, which is what moves a customer sitting
+  // on a closed branch's page back to the main shop instead of letting them
+  // reach a checkout the server will refuse.
+  useEffect(() => {
+    if (!openBranches.length) return
+    const slugs = openBranches.map(b => b.slug)
+    const def = openBranches.find(b => b.is_default) || openBranches[0]
+    const remembered = readStoredBranch()
+    const chosen = pickBranch(window.location, slugs, def.slug, remembered)
+    setBranchSlug(prev => {
+      if (prev && prev !== chosen && !slugs.includes(prev)) {
+        // They were shopping somewhere that has just stopped trading.
+        setCartRepriced(true)
+      }
+      return chosen
+    })
+    storeBranch(chosen)
+    const fromLink = pickBranch(window.location, slugs, '', null)
+    if (!remembered && !fromLink && openBranches.length > 1) setNeedsFirstChoice(true)
+  }, [openBranches])
+
+  // Wait for the exact instant the next branch opens or closes.
+  useEffect(() => {
+    const at = nextBranchBoundary(branches)
+    if (at === null) return
+    // setTimeout holds its delay in a 32-bit int; past that it fires at once,
+    // in a loop. A distant boundary costs one harmless extra wake-up.
+    const id = setTimeout(() => setBranchClock(n => n + 1), Math.min(at - Date.now() + 1000, 0x7fffffff))
+    return () => clearTimeout(id)
+  }, [branches, branchClock])
+
   const branch = branches.find(b => b.slug === branchSlug) || null
 
   /**
@@ -673,7 +710,7 @@ export default function App() {
           because they are the same question and deserve the same answer. It
           is a centred card rather than a full-screen step: picking a city
           should not feel like signing up. */}
-      {(branchPicker || needsFirstChoice) && branches.length > 1 && (
+      {(branchPicker || needsFirstChoice) && openBranches.length > 1 && (
         <div className="fixed inset-0 z-[200] flex items-end sm:items-center justify-center">
           <div
             className="absolute inset-0 bg-zinc-900/40"
@@ -740,7 +777,7 @@ export default function App() {
                 On a phone narrower than that it truncates rather than pushing
                 the cart off the edge -- a graceful last resort, not the normal
                 case. */}
-            {branches.length > 1 && (
+            {openBranches.length > 1 && (
               <button onClick={() => setBranchPicker(true)}
                 aria-label={`Shop location: ${branch?.name || 'choose'}`}
                 className="flex items-center gap-1.5 h-10 px-2.5 min-w-0 rounded-full text-zinc-500 hover:text-zinc-900 hover:bg-zinc-50 transition">

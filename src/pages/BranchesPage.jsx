@@ -1,10 +1,11 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { useStore } from '../hooks/useStore'
 import { getSupabase } from '../lib/supabase'
 import Modal from '../components/Modal'
 import toast from 'react-hot-toast'
 import { askConfirm } from '../components/PromptDialog'
 import { SHOP } from '../lib/utils'
+import { branchState, branchIsOpen, BRANCH_STATE_LABEL } from '../lib/branchLifecycle'
 
 /**
  * Sales branches.
@@ -32,7 +33,13 @@ export default function BranchesPage() {
   const blank = {
     id: '', code: '', name: '', display_name: '', slug: '',
     region: '', active: true, is_default: false, sort_order: 10,
+    activeFrom: '', activeUntil: '',
   }
+
+  // Ghana keeps UTC+0 all year, so the date and time typed here ARE Accra
+  // time and need no conversion -- the same rule the promotion form uses.
+  const toLocalInput = (iso) => (iso ? new Date(iso).toISOString().slice(0, 16) : '')
+  const fromLocalInput = (v) => (v ? new Date(`${v}:00Z`).toISOString() : null)
 
   const openNew = () => { setForm({ ...blank }); setModal(true) }
   const openEdit = (b) => {
@@ -41,6 +48,7 @@ export default function BranchesPage() {
       display_name: b.display_name || '', slug: b.slug || '',
       region: b.region || '', active: b.active !== false,
       is_default: !!b.is_default, sort_order: b.sort_order ?? 10,
+      activeFrom: toLocalInput(b.active_from), activeUntil: toLocalInput(b.active_until),
     })
     setModal(true)
   }
@@ -69,6 +77,11 @@ export default function BranchesPage() {
       region: f.region.trim() || null,
       active: !!f.active,
       sort_order: Number(f.sort_order) || 10,
+      active_from: fromLocalInput(f.activeFrom),
+      active_until: fromLocalInput(f.activeUntil),
+    }
+    if (row.active_from && row.active_until && row.active_until <= row.active_from) {
+      toast.error('The operating period ends before it starts'); setLoading(false); return
     }
 
     let error
@@ -103,18 +116,41 @@ export default function BranchesPage() {
       return
     }
     const msg = b.active
-      ? `New orders will stop being attributed to ${b.name}, and its campaign link will fall back to the default branch.${n ? ` Its ${n} existing order${n === 1 ? '' : 's'} keep their label.` : ''}`
-      : `${b.name} will start accepting orders again, and its campaign link will work.`
-    if (!(await askConfirm(b.active ? `Switch off ${b.name}?` : `Switch on ${b.name}?`, msg))) return
+      ? `${b.name} stops taking new orders. It leaves the shop's location picker, its campaign link falls back to the main branch, its promotions stop applying, and its till refuses sales.\n\nNOTHING IS DELETED. Its products, stock, ${n ? `${n} order${n === 1 ? '' : 's'}, ` : ''}receipts, customers, promotions and reports all stay exactly as they are, and you can reopen it here at any time.`
+      : `${b.name} starts trading again straight away — location picker, campaign link, till, promotions and reporting — using the data it already has. No rebuild, no deploy.`
+    if (!(await askConfirm(b.active ? `Deactivate ${b.name}?` : `Activate ${b.name}?`, msg))) return
 
     const sb = getSupabase()
-    const { error } = await sb.from('branches').update({ active: !b.active }).eq('id', b.id)
+    // status is the lifecycle; the database keeps the older `active` flag in
+    // step with it, so nothing written against that flag has to change.
+    const { error } = await sb.from('branches')
+      .update({ status: b.active ? 'inactive' : 'active' }).eq('id', b.id)
     if (error) { toast.error(error.message); return }
-    toast.success(b.active ? `${b.name} switched off` : `${b.name} switched on`)
+    toast.success(b.active ? `${b.name} deactivated` : `${b.name} activated`)
     refreshBranches()
   }
 
   const campaignLink = (slug) => `https://${String(SHOP.website || 'bedtimehome.com').replace(/^https?:\/\//, '')}/${slug}`
+
+  // A tick so a branch whose period ends while this screen is open stops
+  // claiming to be active. Nothing is written at that instant, so there is
+  // nothing to receive -- the screen simply re-reads its own clock.
+  const [clock, setClock] = useState(() => Date.now())
+  useEffect(() => {
+    const id = setInterval(() => setClock(Date.now()), 30000)
+    return () => clearInterval(id)
+  }, [])
+
+  const fmt = (iso) => (iso
+    ? new Date(iso).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'UTC' })
+    : '')
+  /** The operating period in words, or nothing when it trades indefinitely. */
+  const period = (b) => {
+    if (b.active_from && b.active_until) return `${fmt(b.active_from)} to ${fmt(b.active_until)}`
+    if (b.active_from) return `from ${fmt(b.active_from)}`
+    if (b.active_until) return `until ${fmt(b.active_until)}`
+    return ''
+  }
 
   const sorted = [...(branches || [])].sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0))
 
@@ -136,9 +172,11 @@ export default function BranchesPage() {
       <div className="space-y-2.5">
         {sorted.map(b => {
           const n = orderCount(b.id)
+          const state = branchState(b, clock)
+          const open = branchIsOpen(b, clock)
           return (
             <div key={b.id}
-              className={`bg-white rounded-xl border border-gray-200/80 p-4 min-w-0 ${b.active ? '' : 'opacity-60'}`}>
+              className={`bg-white rounded-xl border border-gray-200/80 p-4 min-w-0 ${open ? '' : 'opacity-70'}`}>
               <div className="flex items-start justify-between gap-3 min-w-0">
                 <div className="min-w-0">
                   <div className="flex items-center gap-2 flex-wrap">
@@ -147,23 +185,36 @@ export default function BranchesPage() {
                     {b.is_default && (
                       <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-gray-100 text-gray-600">DEFAULT</span>
                     )}
-                    {!b.active && (
-                      <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-50 text-amber-700">OFF</span>
-                    )}
+                  </div>
+                  {/* Status, in words and in a colour, because "Active" on a
+                      branch whose period ended last week is a lie that costs
+                      a morning of wondering why the till will not sell. */}
+                  <div className="flex items-center gap-1.5 mt-1.5">
+                    <span className={`w-2 h-2 rounded-full ${
+                      state === 'open' ? 'bg-emerald-500'
+                      : state === 'scheduled' ? 'bg-blue-500'
+                      : state === 'archived' ? 'bg-gray-300' : 'bg-amber-500'}`} />
+                    <span className={`text-xs font-bold ${
+                      state === 'open' ? 'text-emerald-700'
+                      : state === 'scheduled' ? 'text-blue-700'
+                      : state === 'archived' ? 'text-gray-400' : 'text-amber-700'}`}>
+                      {BRANCH_STATE_LABEL[state]}
+                    </span>
+                    {period(b) && <span className="text-[11px] text-gray-400">· {period(b)}</span>}
                   </div>
                   <div className="text-[11px] text-gray-400 mt-1 break-all">
                     {b.region ? `${b.region} · ` : ''}{campaignLink(b.slug)}
                   </div>
                   <div className="text-[11px] text-gray-400 mt-0.5">
-                    {n} order{n === 1 ? '' : 's'} recorded
+                    {n} order{n === 1 ? '' : 's'} recorded{open ? '' : ' · kept in full'}
                   </div>
                 </div>
                 <div className="flex items-center gap-2 flex-shrink-0">
                   <button onClick={() => openEdit(b)}
                     className="h-9 px-4 rounded-lg text-xs font-semibold bg-gray-100 text-gray-700">Edit</button>
                   <button onClick={() => toggleActive(b)}
-                    className={`h-9 px-4 rounded-lg text-xs font-semibold ${b.active ? 'bg-amber-50 text-amber-700' : 'bg-gray-900 text-white'}`}>
-                    {b.active ? 'Switch off' : 'Switch on'}
+                    className={`h-9 px-4 rounded-lg text-xs font-semibold whitespace-nowrap ${b.active ? 'bg-amber-50 text-amber-700' : 'bg-gray-900 text-white'}`}>
+                    {b.active ? 'Deactivate branch' : 'Activate branch'}
                   </button>
                 </div>
               </div>
@@ -231,6 +282,40 @@ export default function BranchesPage() {
                   value={form.sort_order}
                   onChange={e => setForm({ ...form, sort_order: e.target.value })} />
               </div>
+            </div>
+
+            {/* An optional operating period, for a branch opened for a
+                campaign. Nothing runs at the end of it: whether a branch is
+                trading is worked out from the clock every time the question
+                is asked, in the database as well as on every screen. An owner
+                can still deactivate or reactivate by hand at any moment, and
+                doing so beats the dates. */}
+            <div className="rounded-xl border-2 border-gray-200 p-4">
+              <div className="text-sm font-bold text-gray-800">Operating period <span className="font-normal text-gray-400">(optional)</span></div>
+              <p className="text-[11px] text-gray-400 mt-0.5 mb-3">
+                For a branch opened for a campaign. Leave both blank and it trades until you deactivate it.
+              </p>
+              <div className="grid grid-cols-2 gap-3.5">
+                <div>
+                  <label className="block text-xs font-semibold text-gray-500 mb-2">Active from</label>
+                  <input type="datetime-local" className="w-full h-13 px-4 bg-gray-50 border-2 border-gray-200 rounded-xl text-base"
+                    value={form.activeFrom}
+                    onChange={e => setForm({ ...form, activeFrom: e.target.value })} />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-gray-500 mb-2">Active until</label>
+                  <input type="datetime-local" className="w-full h-13 px-4 bg-gray-50 border-2 border-gray-200 rounded-xl text-base"
+                    value={form.activeUntil}
+                    onChange={e => setForm({ ...form, activeUntil: e.target.value })} />
+                </div>
+              </div>
+              <p className="text-[11px] text-gray-400 mt-2">
+                Accra time. At the end the branch stops taking orders on its own — nothing is deleted, and you can reactivate it here.
+              </p>
+              {(form.activeFrom || form.activeUntil) && (
+                <button onClick={() => setForm({ ...form, activeFrom: '', activeUntil: '' })}
+                  className="mt-2 text-[11px] font-semibold text-gray-500 underline">Clear the period</button>
+              )}
             </div>
 
             <label className="flex items-center gap-3 py-1">

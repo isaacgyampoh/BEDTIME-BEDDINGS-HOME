@@ -4,6 +4,7 @@ import TextKeyboard from '../components/TextKeyboard'
 import { useStore } from '../hooks/useStore'
 import { money, num, thumb } from '../lib/utils'
 import { promoPriceMap, nextPromoBoundary } from '../lib/promoScope'
+import { branchIsOpen, branchState, BRANCH_STATE_LABEL, nextBranchBoundary } from '../lib/branchLifecycle'
 import toast from 'react-hot-toast'
 
 const ProductCard = memo(({ item, price, hasPromo, onAdd }) => {
@@ -44,13 +45,34 @@ export default function POS() {
   // Nothing is written at that instant, so there is nothing to sync and no
   // revision to notice -- the boundary is known from the rows already here.
   const [branchMenu, setBranchMenu] = useState(false)
-  // Active branches only: a counter that has been closed must not still be
-  // sellable from. The default branch is what an unset till sells as, which is
-  // exactly what record_sale stamps when no branch is passed.
-  const sellingBranches = useMemo(() => branches.filter(b => b.active), [branches])
-  const tillBranch = useMemo(
-    () => sellingBranches.find(b => b.id === tillBranchId) || sellingBranches.find(b => b.is_default) || null,
-    [sellingBranches, tillBranchId])
+
+  // Re-read at the instant any branch's operating period starts or ends, so a
+  // till left open through a campaign's close stops selling on its own.
+  // Nothing is written then, so there is nothing to sync and no revision to
+  // notice -- the boundary is known from the rows already here.
+  const [branchClock, setBranchClock] = useState(0)
+  useEffect(() => {
+    const at = nextBranchBoundary(branches)
+    if (at === null) return
+    const id = setTimeout(() => setBranchClock(n => n + 1), Math.min(at - Date.now() + 1000, 0x7fffffff))
+    return () => clearTimeout(id)
+  }, [branches, branchClock])
+
+  // Only branches actually trading can be sold from. A counter closed for the
+  // season must not still be pickable.
+  const sellingBranches = useMemo(
+    () => branches.filter(b => branchIsOpen(b)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [branches, branchClock])
+
+  // The branch this till is SET to, open or not -- kept separate from the
+  // list above on purpose. When Ho closes, the Ho till must stop and say so,
+  // not quietly start filing its takings under the main branch. record_sale
+  // refuses it too; this is so the cashier finds out before the queue does.
+  const setBranch = useMemo(() => branches.find(b => b.id === tillBranchId) || null, [branches, tillBranchId])
+  const defaultBranch = useMemo(() => branches.find(b => b.is_default) || null, [branches])
+  const tillClosed = !!(setBranch && !branchIsOpen(setBranch))
+  const tillBranch = tillClosed ? setBranch : (setBranch || defaultBranch)
 
   const [promoClock, setPromoClock] = useState(0)
   useEffect(() => {
@@ -85,6 +107,7 @@ export default function POS() {
   }, [products, bundles, mode, query, selectedCat])
 
   const doAdd = (item) => {
+    if (tillClosed) { toast.error(`${setBranch?.name} is not trading. Reopen it under Branches, or switch this till.`); return }
     if (mode === 'bundle') {
       let cost = 0; for (const bi of item.products) { const p = products.find(x => x.id === bi.productId); if (p) cost += p.costPrice * num(bi.qty) }
       if (addToCart({ bundleId: item.id, name: item.name, price: item.bundlePrice, costPrice: cost, isBundle: true, bundleItems: item.products })) toast.success('Added')
@@ -96,7 +119,7 @@ export default function POS() {
     }
   }
 
-  const searchAdd = (p) => { if (!p || p.quantity === 0) return false; const pr = getPrice(p); if (addToCart({ productId: p.id, name: p.name, price: pr, costPrice: p.costPrice, image: p.image, originalPrice: p.price, isPromo: !!promos4Branch[p.id] })) { toast.success(p.name); return true } return false }
+  const searchAdd = (p) => { if (tillClosed) { toast.error(`${setBranch?.name} is not trading.`); return false } if (!p || p.quantity === 0) return false; const pr = getPrice(p); if (addToCart({ productId: p.id, name: p.name, price: pr, costPrice: p.costPrice, image: p.image, originalPrice: p.price, isPromo: !!promos4Branch[p.id] })) { toast.success(p.name); return true } return false }
 
   // Typing (scanner or on-screen keyboard) auto-adds on an exact name match,
   // matching the previous behaviour of the raw input.
@@ -124,15 +147,16 @@ export default function POS() {
             cashier must never have to wonder which branch a receipt will say,
             and because it decides which promotions price here. Hidden entirely
             in a one-branch shop. */}
-        {sellingBranches.length > 1 && (
+        {(sellingBranches.length > 1 || tillClosed) && (
           <div className="relative flex-shrink-0">
             <button onClick={() => setBranchMenu(v => !v)} aria-haspopup="listbox" aria-expanded={branchMenu}
               aria-label={`Selling as ${tillBranch?.name || 'the main branch'}. Change counter`}
-              className="h-10 pl-3 pr-2.5 bg-white rounded-xl flex items-center gap-2 active:scale-95 transition">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="text-stone-400" aria-hidden="true">
+              className={`h-10 pl-3 pr-2.5 rounded-xl flex items-center gap-2 active:scale-95 transition ${tillClosed ? 'bg-amber-100 ring-1 ring-amber-300' : 'bg-white'}`}>
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className={tillClosed ? 'text-amber-600' : 'text-stone-400'} aria-hidden="true">
                 <path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0z" /><circle cx="12" cy="10" r="3" />
               </svg>
-              <span className="text-[13px] font-bold text-gray-900">{tillBranch?.name || 'Main'}</span>
+              <span className={`text-[13px] font-bold ${tillClosed ? 'text-amber-900' : 'text-gray-900'}`}>{tillBranch?.name || 'Main'}</span>
+              {tillClosed && <span className="text-[10px] font-bold text-amber-700 uppercase">Closed</span>}
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" className="text-stone-400" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg>
             </button>
             {branchMenu && (
@@ -148,12 +172,40 @@ export default function POS() {
                       {b.id === tillBranch?.id && <span className="text-[11px] font-bold opacity-70">THIS TILL</span>}
                     </button>
                   ))}
+                  {/* The counter this till is set to, when it is not trading.
+                      Listed but not sellable, so the cashier can see what it
+                      is set to rather than wondering why the list looks wrong. */}
+                  {tillClosed && (
+                    <div className="px-2.5 py-2 mt-1 border-t border-stone-100">
+                      <div className="text-[13px] font-bold text-amber-900 truncate">{setBranch?.name}</div>
+                      <div className="text-[11px] text-amber-700">{BRANCH_STATE_LABEL[branchState(setBranch)]} — an owner reopens it in Branches</div>
+                    </div>
+                  )}
                 </div>
               </>
             )}
           </div>
         )}
       </div>
+
+      {/* The counter is closed. Said once, plainly, with the way out of it --
+          not a disabled button the cashier pokes at while a queue waits. */}
+      {tillClosed && (
+        <div className="mt-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3">
+          <div className="text-sm font-bold text-amber-900">
+            {setBranch?.name} is not trading, so this till cannot take a sale.
+          </div>
+          <div className="text-[13px] text-amber-800 mt-0.5">
+            {branchState(setBranch) === 'ended'
+              ? 'Its operating period has ended.'
+              : branchState(setBranch) === 'scheduled'
+                ? 'Its operating period has not started yet.'
+                : 'It has been switched off.'}
+            {' '}Nothing has been lost — its sales, stock and reports are all still there.
+            An owner can reopen it under Branches, or switch this till to a counter that is trading.
+          </div>
+        </div>
+      )}
 
       {promoCount > 0 && (
         <div className="bg-gray-900 rounded-xl px-4 py-2.5 mt-3 flex items-center gap-3 text-white ">

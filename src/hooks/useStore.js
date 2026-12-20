@@ -134,7 +134,7 @@ export const useStore = create((set, get) => ({
   refreshBranches: async () => {
     const sb = getSupabase(); if (!sb) return
     const { data } = await sb.from('branches')
-      .select('id,code,name,display_name,slug,active,is_default').order('sort_order')
+      .select('id,code,name,display_name,slug,region,active,status,active_from,active_until,is_default,sort_order').order('sort_order')
     if (Array.isArray(data)) set({ branches: data })
   },
 
@@ -348,7 +348,7 @@ export const useStore = create((set, get) => ({
         q(sb, 'staff_safe', { select: 'id,name,role,active' }),
         q(sb, 'bundles', { select: 'id,name,products,bundle_price,active' }),
         qAll(sb, 'promos', { select: 'id,name,start_date,end_date,starts_at,ends_at,items,active', order: 'created_at' }),
-        sb.from('branches').select('id,code,name,display_name,slug,active,is_default').order('sort_order'),
+        sb.from('branches').select('id,code,name,display_name,slug,region,active,status,active_from,active_until,is_default,sort_order').order('sort_order'),
         // Needed in phase 1, not phase 2: a promotion scoped to Ho must not
         // flash at the Accra price while the narrowing is still loading.
         sb.from('promo_branches').select('promo_id,branch_id'),
