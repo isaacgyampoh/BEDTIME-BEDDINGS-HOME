@@ -21,6 +21,24 @@ function applyWholesale(cart, products) {
   })
 }
 const mapBundle = b => ({ id: b.id, name: b.name, products: typeof b.products === 'string' ? JSON.parse(b.products) : (b.products || []), bundlePrice: num(b.bundle_price), active: b.active })
+/**
+ * The columns a till reads for a product.
+ *
+ * Defined ONCE because the two readers had drifted: loadAll() named these
+ * explicitly while refreshProducts() sent no select at all, which PostgREST
+ * reads as `select=*`. `anon` holds column-level SELECT on products with
+ * cost_price and group_tag withheld -- correct, those are the margins -- so
+ * `select=*` returns 42501 for any reader without a staff session, and the
+ * loader turns that into an empty list.
+ *
+ * It mattered because refreshProducts() is what the sync engine calls when
+ * the catalogue revision moves. On the public catalogue route, or on a till
+ * whose session had lapsed, a routine sync would answer 401 and quietly
+ * empty the product list -- the same "empty shop, nothing said" shape this
+ * codebase has been bitten by before.
+ */
+const PRODUCT_COLUMNS = 'id,name,branch_id,category,cost_price,price,wholesale_price,wholesale_min_qty,quantity,image,group_tag,description'
+
 const mapSale = s => ({ id: s.id, receiptNo: s.receipt_no, date: s.date, items: typeof s.items === 'string' ? JSON.parse(s.items) : (s.items || []), subtotal: num(s.subtotal), discount: num(s.discount), total: num(s.total), profit: num(s.profit), payment: s.payment, splitCash: num(s.split_cash), splitMomo: num(s.split_momo), customer: s.customer || 'Walk-in', type: s.type || 'Retail', cashier: s.cashier || '', voided: s.voided, branchId: s.branch_id || null })
 const mapStaff = s => ({ id: s.id, name: s.name, role: s.role, active: s.active })
 const mapExpense = e => ({ id: e.id, date: e.date, category: e.category, description: e.description, amount: num(e.amount) })
@@ -344,7 +362,7 @@ export const useStore = create((set, get) => ({
     try {
       // PHASE 1: Only what POS needs immediately
       const [prodData, staffData, bunData, promoData, branchRes, scopeRes] = await Promise.all([
-        q(sb, 'products', { select: 'id,name,branch_id,category,cost_price,price,wholesale_price,wholesale_min_qty,quantity,image,group_tag,description', order: 'name', asc: true }),
+        q(sb, 'products', { select: PRODUCT_COLUMNS, order: 'name', asc: true }),
         q(sb, 'staff_safe', { select: 'id,name,role,active' }),
         q(sb, 'bundles', { select: 'id,name,products,bundle_price,active' }),
         qAll(sb, 'promos', { select: 'id,name,start_date,end_date,starts_at,ends_at,items,active', order: 'created_at' }),
@@ -421,7 +439,7 @@ export const useStore = create((set, get) => ({
     } catch (e) { console.warn('Secondary load:', e) }
   },
 
-  refreshProducts: async () => { const sb = getSupabase(); if (!sb) return; const d = await q(sb, 'products', { order: 'name', asc: true }); set({ products: d.map(mapProduct) }) },
+  refreshProducts: async () => { const sb = getSupabase(); if (!sb) return; const d = await q(sb, 'products', { select: PRODUCT_COLUMNS, order: 'name', asc: true }); set({ products: d.map(mapProduct) }) },
   refreshSales: async () => { const sb = getSupabase(); if (!sb) return; const d = await qAll(sb, 'sales', { select: 'id,receipt_no,date,items,subtotal,discount,total,profit,payment,split_cash,split_momo,customer,type,cashier,voided,branch_id', order: 'date' }); set({ sales: d.map(mapSale) }) },
   refreshWAOrders: async () => { const sb = getSupabase(); if (!sb) return; const d = await qAll(sb, 'whatsapp_orders', { select: 'id,order_no,date,customer_name,customer_phone,items,subtotal,delivery_fee,total,status,ussd_code,paystack_ref,address,notes,paid_at,source,details_filled,tracking_no,delivery_status,delivery_guy,sale_receipt_no,branch_id', order: 'date' }); set({ waOrders: d.map(mapWAOrder) }) },
   refreshStaff: async () => { const sb = getSupabase(); if (!sb) return; const d = await q(sb, 'staff_safe', { select: 'id,name,role,active' }); set({ staff: d.map(mapStaff) }) },

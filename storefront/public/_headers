@@ -46,5 +46,11 @@
   Referrer-Policy: strict-origin-when-cross-origin
   Strict-Transport-Security: max-age=31536000; includeSubDomains
   Permissions-Policy: geolocation=(), microphone=(), camera=(), payment=(), usb=(), interest-cohort=()
-  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https://bedtime-images.nanagyams99.workers.dev https://api.qrserver.com https://ik.imagekit.io; connect-src 'self' https://api.bedtimehome.com https://bedtime-images.nanagyams99.workers.dev wss://api.bedtimehome.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'
+  # frame-src is NOT optional here. The shop embeds a Google map on the
+  # "Visit our shop" panel, and frame-src falls back to child-src and then
+  # to default-src -- which is 'self'. Enforcing this policy without it
+  # blocked the map outright: verified in Safari, the iframe's
+  # contentDocument was reachable, meaning the Google origin never loaded.
+  # The POS has no cross-origin iframe and deliberately gets no frame-src.
+  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https://bedtime-images.nanagyams99.workers.dev https://api.qrserver.com https://ik.imagekit.io; connect-src 'self' https://api.bedtimehome.com https://bedtime-images.nanagyams99.workers.dev wss://api.bedtimehome.com; object-src 'none'; base-uri 'self'; form-action 'self'; frame-src https://www.google.com; frame-ancestors 'none'
   X-Frame-Options: DENY
