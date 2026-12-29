@@ -208,15 +208,52 @@ def check_disk():
     return free_mb >= 10000, f"{free_mb // 1024} GB free on /"
 
 
-def check_r2():
-    status, body = http(f"{WORKER}/health")
-    if status != 200:
-        return False, f"image Worker returned {status}"
+def fetch_head(url, timeout=25):
+    """Status, content-type and byte count, without decoding the body.
+
+    http() decodes to utf-8, which turns a JPEG into replacement characters
+    and tells you nothing about whether a real image came back.
+    """
+    req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "*/*"})
     try:
-        ok = json.loads(body).get("bucket") == "bound"
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            data = r.read(200000)
+            return r.status, (r.headers.get("Content-Type") or "").split(";")[0].strip(), len(data)
+    except urllib.error.HTTPError as e:
+        return e.code, "", 0
     except Exception:  # noqa: BLE001
-        ok = False
-    return ok, "image Worker healthy, bucket bound"
+        return 0, "", 0
+
+
+def check_r2():
+    """Fetch a REAL product photo, end to end.
+
+    This used to ask the Worker's own /health and trust `bucket == "bound"`.
+    A binding is an object handle: it is truthy whether or not R2 will
+    answer. On 25 December 2026 R2 was disabled on the Cloudflare account,
+    every get() threw, and every photo in the shop returned 500 -- while
+    this check reported "image Worker healthy, bucket bound" for four days
+    and the monitor said problems=0.
+
+    A check that cannot go red during a total outage of the thing it watches
+    is worse than no check, because it is used to rule that thing out. So
+    ask the question a customer asks: does a photo come back?
+    """
+    row = psql(APP, "SELECT image FROM products "
+                    "WHERE image LIKE '%/product-images/%' ORDER BY random() LIMIT 1")
+    if not row or "/product-images/" not in row:
+        return False, "no product image path available to test with"
+    path = row.strip().split("/product-images/", 1)[-1]
+
+    status, ctype, nbytes = fetch_head(f"{WORKER}/img/{path}")
+    if status != 200:
+        return False, (f"product photo returned {status} -- every image in the shop "
+                       f"is served this way ({path})")
+    if not ctype.startswith("image/"):
+        return False, f"product photo returned {ctype or 'no content-type'}, not an image"
+    if nbytes < 200:
+        return False, f"product photo returned only {nbytes} bytes"
+    return True, f"product photo served ({nbytes // 1024} KB, {ctype})"
 
 
 

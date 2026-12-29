@@ -163,9 +163,38 @@ export default {
 
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors })
 
+    // ── /health ─────────────────────────────────────────────────────────
+    // This used to report `ok` whenever the binding merely EXISTED. On
+    // Christmas Day 2026 every product photo on the shop was returning 500
+    // and this endpoint still answered {"ok":true,"bucket":"bound"}, because
+    // a binding is an object handle: it is truthy whether or not R2 will
+    // actually answer. A health check that cannot go red during a total
+    // outage is worse than none -- it is used to rule the component out.
+    //
+    // So touch R2 for real, cheaply, and report what happened.
     if (url.pathname === '/health') {
-      const ok = !!env.IMAGES
-      return Response.json({ ok, bucket: ok ? 'bound' : 'MISSING' }, { status: ok ? 200 : 500, headers: cors })
+      if (!env.IMAGES) {
+        return Response.json({ ok: false, bucket: 'MISSING' }, { status: 500, headers: cors })
+      }
+      try {
+        const probe = await env.IMAGES.list({ limit: 1 })
+        const objects = Array.isArray(probe?.objects) ? probe.objects.length : 0
+        return Response.json({
+          ok: true,
+          bucket: 'bound',
+          readable: true,
+          // An EMPTY bucket is not healthy here: these photos are the only
+          // copy, so "bound, readable and empty" means the bytes are gone.
+          empty: objects === 0,
+        }, { status: objects === 0 ? 500 : 200, headers: cors })
+      } catch (e) {
+        return Response.json({
+          ok: false,
+          bucket: 'bound',
+          readable: false,
+          error: String(e && e.message || e),
+        }, { status: 500, headers: cors })
+      }
     }
 
     // ── /deploy-access?p=<project> ───────────────────────────────────────
@@ -247,7 +276,29 @@ export default {
     // ── read: public, and cached hard. The filename carries a timestamp, so
     //    a replaced photo is a new name and this can never serve a stale one.
     if (request.method === 'GET' || request.method === 'HEAD') {
-      const object = await env.IMAGES.get(key)
+      // An R2 failure is NOT a missing file, and the two must not look alike.
+      // If R2 itself is refusing -- an account limit, a suspended bucket --
+      // every photo in the shop is affected at once, and saying 404 would
+      // send someone hunting for a lost file instead of looking at the
+      // account. Carry the distinction all the way out to the response.
+      let object = null
+      let r2Failed = null
+      try {
+        object = await env.IMAGES.get(key)
+      } catch (e) {
+        r2Failed = String(e && e.message || e)
+      }
+      if (r2Failed !== null) {
+        return new Response('Image store unavailable', {
+          status: 503,
+          headers: new Headers({
+            ...cors,
+            'X-Image-Fault': 'r2-unreadable',
+            'X-Image-Detail': r2Failed.slice(0, 200),
+            'Cache-Control': 'no-store',
+          }),
+        })
+      }
       if (object) {
         const headers = new Headers(cors)
         object.writeHttpMetadata(headers)
@@ -272,9 +323,33 @@ export default {
         return new Response('Not found', { status: 404, headers: cors })
       }
       const originUrl = `${env.ORIGIN_BASE.replace(/\/+$/, '')}/storage/v1/object/public/${env.ORIGIN_BUCKET || 'product-images'}/${key}`
-      const upstream = await fetch(originUrl, { cf: { cacheTtl: 300 } })
+
+      // fetch() REJECTS on a network failure -- it does not return a response
+      // with a bad status. ORIGIN_BASE is the old hosted Supabase project,
+      // which has since been deleted, so this call now throws on every miss
+      // and `upstream.ok` below was never reached. An uncaught throw in a
+      // Worker is Cloudflare error 1101: a bare 500 with no body, for every
+      // image in the shop, with nothing in the response naming the cause.
+      // That is how a dead fallback took down the live catalogue.
+      let upstream = null
+      try {
+        upstream = await fetch(originUrl, { cf: { cacheTtl: 300 } })
+      } catch (e) {
+        return new Response('Not found', {
+          status: 404,
+          headers: new Headers({
+            ...cors,
+            'X-Image-Fault': 'origin-unreachable',
+            'X-Image-Detail': String(e && e.message || e).slice(0, 200),
+            'Cache-Control': 'no-store',
+          }),
+        })
+      }
       if (!upstream.ok) {
-        return new Response('Not found', { status: 404, headers: cors })
+        return new Response('Not found', {
+          status: 404,
+          headers: new Headers({ ...cors, 'X-Image-Fault': 'miss-both' }),
+        })
       }
       const ctype = (upstream.headers.get('Content-Type') || '').split(';')[0].trim()
       if (!ALLOWED_TYPES.has(ctype)) {
