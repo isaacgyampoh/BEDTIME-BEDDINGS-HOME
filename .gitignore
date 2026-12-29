@@ -22,3 +22,7 @@ migration-package/scripts/.deno/
 
 # Recovered function bundles — binaries, not source of record
 deploy/recovered/*.body
+
+# wrangler local state (miniflare cache, simulated R2) -- machine-local,
+# regenerated on demand, and committed once by accident.
+.wrangler/
